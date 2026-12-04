@@ -4,9 +4,10 @@ import Foundation
 // Nothing here is pre-planned — every target comes from your last sessions and runs.
 //
 // Lifts aim for a fixed rep goal: 6 on compound lifts, 8 on everything else (built for size, not strength).
-// Reps left (RIR) on the top set sets the pace: 3+ left → add two steps; 2 left → add one;
-// 1 left → add one after two clean sessions; 0 left → repeat. With no RIR logged: add one after two clean sessions.
-// Just miss → same weight, get the reps; miss twice → back off ~5% and rebuild.
+// Slow and steady: weight only ever moves one step at a time.
+// Going up takes two clean sessions in a row at the same weight. The one shortcut is 3+ reps left (RIR)
+// on the top set, which adds a step after a single session. 0 left → repeat until it isn't a grind.
+// Just miss → same weight, get the reps; miss twice in a row → drop one step, and earn it back the normal way.
 // Runs grow ~10% at a time while heart rate stays in zone, and hold when it doesn't.
 
 enum Coach {
@@ -116,13 +117,16 @@ extension Snapshot {
     func liftHistory(for ex: Exercise, before: String? = nil, limit: Int = 4) -> [LiftPerformance] {
         let name = ex.name.lowercased()
         let type = ex.effectiveLoadType
+        // Another exercise with the same name (a heavy day and a light day, say) keeps its own history.
+        // Name matching is only for sets whose exercise is gone, like one that was deleted and re-added.
+        let liveIds = Set(exercises.map(\.id))
         let finished = sessions
             .filter { $0.finishedAt != nil && !$0.isDeleted && !$0.isRun && (before == nil || $0.slotDate < before!) }
             .sorted { ($0.finishedAt ?? 0) > ($1.finishedAt ?? 0) }
         var out: [LiftPerformance] = []
         for s in finished {
             let done = sets
-                .filter { $0.sessionId == s.id && $0.isDone && ($0.exerciseId == ex.id || $0.exerciseName.lowercased() == name) }
+                .filter { $0.sessionId == s.id && $0.isDone && ($0.exerciseId == ex.id || ($0.exerciseName.lowercased() == name && !liveIds.contains($0.exerciseId))) }
                 .sorted { $0.setIndex < $1.setIndex }
                 .compactMap { st -> LiftPerformance.Done? in
                     guard let reps = numericReps(st.reps).map(Int.init) else { return nil }
@@ -234,11 +238,12 @@ extension Snapshot {
             return LiftAdvice(kind: .hold, steps: 0, target: target(0), range: loadRange(-1, 0),
                               why: "\(gap) days off. Match last time.", trend: trend, reps: goals, explain: true)
         }
-        // Working back up after a dip: one step at a time toward a weight you've already hit.
+        // Working back up after a real dip (more than one step below a weight you've already hit):
+        // one step per clean session. A single-step drop is earned back the normal way, so it doesn't bounce.
         if hitAll, let cur = top.score, cur < 10_000,
            let best = real.dropFirst().filter({ $0.sets.allSatisfy { $0.reps >= $0.target } })
             .compactMap({ $0.sets.first?.score }).filter({ $0 < 10_000 }).max(),
-           best > cur {
+           best - cur > incScore {
             return LiftAdvice(kind: .push, steps: 1, target: target(1), range: loadRange(0, 1),
                               why: "Working back up. Add \(incLabel(type, inc)).", trend: trend, reps: goals)
         }
@@ -251,13 +256,13 @@ extension Snapshot {
         let cleanTwice = hitAll && prev.map { p in
             p.sets.allSatisfy { $0.reps >= $0.target } && p.sets.first?.score == top.score
         } == true
-        // Reps left on the top set decides how fast to add weight.
+        // Reps left on the top set: 3+ is clearly light, so it adds a step right away.
+        // 1–2 left still needs two clean sessions. 0 left repeats.
         if hitAll, let rir = top.rir {
-            let s = rir >= 3 ? 2 : rir == 2 ? 1 : rir == 1 && cleanTwice ? 1 : 0
+            let s = rir >= 3 ? 1 : rir >= 1 && cleanTwice ? 1 : 0
             let why = switch rir {
-            case 3...: "3+ left. Add \(incLabel(type, inc * 2))."
-            case 2: "2 left. Add \(incLabel(type, inc))."
-            case 1: s > 0 ? "1 left twice. Add \(incLabel(type, inc))." : "1 left. Once more, then add."
+            case 3...: "3+ left. Add \(incLabel(type, inc))."
+            case 1, 2: s > 0 ? "Clean twice. Add \(incLabel(type, inc))." : "\(rir) left. Once more, then add."
             default: "To failure. Repeat it."
             }
             return LiftAdvice(kind: s > 0 ? .push : .hold, steps: s, target: target(s), range: s > 0 ? loadRange(0, s) : nil,
@@ -274,9 +279,9 @@ extension Snapshot {
         // Missed something. Twice in a row at this weight or heavier → back off.
         if let prev = real.dropFirst().first, prev.sets.contains(where: { $0.reps < $0.target }),
            let a = top.score, let b = prev.sets.first?.score, a >= b {
-            let s = -pctSteps(0.05, score: top.score)
+            let s = -1
             return LiftAdvice(kind: .backoff, steps: s, target: target(s), range: loadRange(s, 0),
-                              why: "Missed twice. Drop a bit.", trend: trend, reps: goals, explain: true)
+                              why: "Missed twice. Drop \(incLabel(type, inc)).", trend: trend, reps: goals, explain: true)
         }
         if top.target - top.reps <= 1 && missedSets * 2 <= last.sets.count + 1 {
             return LiftAdvice(kind: .reps, steps: 0, target: target(0, reps: top.target),
@@ -299,7 +304,8 @@ extension Snapshot {
               let nextScore = loadScore(next.weight, type: type) else { return nil }
         let remaining = mine.filter { !$0.isDone && $0.setIndex > lastDone.setIndex }.map(\.id)
         let delta = Int(reps - target)
-        if delta >= 2 && nextScore <= doneScore {
+        // Adding mid-workout takes a clearly easy set (3+ over); two short is enough to offer a drop.
+        if delta >= 3 && nextScore <= doneScore {
             return ("+\(delta) reps. Add \(incLabel(type, coachIncrement(ex, next.weight)))?", 1, remaining)
         }
         if delta <= -2 && nextScore >= doneScore {

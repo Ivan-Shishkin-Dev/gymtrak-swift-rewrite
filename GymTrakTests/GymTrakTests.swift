@@ -218,8 +218,9 @@ struct CoachTests {
     }
 
     @Test func repsLeftPacesTheJump() {
-        #expect(withRIR(3).target == "210 lb × 6")
-        #expect(withRIR(2).target == "205 lb × 6")
+        #expect(withRIR(3).target == "205 lb × 6") // clearly light: one step, never two
+        #expect(withRIR(2).target == "200 lb × 6")
+        #expect(withRIR(2, history: [[6, 6], [6, 6]], start: "2026-10-15").target == "205 lb × 6")
         #expect(withRIR(1).target == "200 lb × 6")
         #expect(withRIR(1, history: [[6, 6], [6, 6]], start: "2026-10-15").target == "205 lb × 6")
         #expect(withRIR(0).kind == .hold && withRIR(0).target == "200 lb × 6")
@@ -265,7 +266,7 @@ struct CoachTests {
 
     @Test func missingTwiceBacksOff() {
         let a = db([[4, 4], [4, 3]], start: "2026-10-15").liftAdvice(for: bench, today: today)
-        #expect(a.kind == .backoff && a.steps == -2 && a.target == "190 lb × 6")
+        #expect(a.kind == .backoff && a.steps == -1 && a.target == "195 lb × 6")
     }
 
     @Test func deloadDropsAboutTenPercent() {
@@ -301,6 +302,8 @@ struct CoachTests {
         let first = s.sets(of: id).sorted { $0.setIndex < $1.setIndex }[0]
         s.updateSetLoad(first.id, weight: "200 lb", reps: "× 8")
         s.toggleSet(first.id)
+        #expect(s.liveTip(sessionId: id, ex: bench) == nil) // two over isn't enough to add
+        s.updateSetLoad(first.id, weight: "200 lb", reps: "× 9")
         let tip = s.liveTip(sessionId: id, ex: bench)
         #expect(tip?.steps == 1)
         s.shiftSets(tip!.setIds, ex: bench, steps: 1)
@@ -336,6 +339,26 @@ struct CoachTests {
         let s = dbW([("135 lb", [6, 6]), ("125 lb", [6, 6])])
         let a = s.liftAdvice(for: s.exercises[0], today: today)
         #expect(a.target == "130 lb × 6" && a.why.contains("Working back") && a.note == nil)
+    }
+
+    @Test func oneStepDropIsEarnedBackNotBounced() {
+        // Missed twice at 200, dropped to 195 and hit it once: repeat 195, don't jump straight back.
+        let s = dbW([("200 lb", [6, 6]), ("195 lb", [6, 6])])
+        let a = s.liftAdvice(for: s.exercises[0], today: today)
+        #expect(a.kind == .hold && a.target == "195 lb × 6")
+    }
+
+    @Test func sameNameOnAnotherDayKeepsItsOwnHistory() {
+        // A light-day "Bench" on another day must not feed the heavy day's coach.
+        var s = db([[6, 6], [6, 6]], start: "2026-10-15")
+        var light = bench; light.id = "light"; light.dayId = 2
+        s.exercises.append(light)
+        #expect(s.liftHistory(for: light).isEmpty)
+        #expect(s.liftAdvice(for: light, today: today).kind == .new)
+        #expect(s.liftHistory(for: bench).count == 2)
+        // Once the original is deleted, a re-added exercise with the same name picks its history back up.
+        s.deleteExercise("b")
+        #expect(s.liftHistory(for: light).count == 2)
     }
 
     @Test func machineSwitchStartsFresh() {
