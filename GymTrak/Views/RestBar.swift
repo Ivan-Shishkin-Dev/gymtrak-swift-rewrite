@@ -20,13 +20,13 @@ struct RestBar: View {
                     Text(over ? "Over" : "Rest").font(.caption).foregroundStyle(Page.secondary)
                 }
                 Spacer()
-                Button("−15") { rest.add(-15) }
-                Button("+15") { rest.add(15) }
+                Button("−15") { rest.add(-15) }.accessibilityLabel("15 seconds less")
+                Button("+15") { rest.add(15) }.accessibilityLabel("15 seconds more")
                 Button("Skip") { rest.stop() }.fontWeight(.semibold)
             }
             .buttonStyle(.bordered)
             .buttonBorderShape(.capsule)
-            .controlSize(.small)
+            .controlSize(.regular)
             .tint(Page.text)
             .padding(.horizontal, 20).padding(.vertical, 8)
             .background(Page.bg)

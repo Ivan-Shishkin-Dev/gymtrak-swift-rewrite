@@ -3,6 +3,7 @@ import SwiftUI
 /// The weekly schedule: what each weekday holds. It repeats every week.
 struct ScheduleView: View {
     @Environment(Store.self) private var store
+    @Environment(\.dismiss) private var dismiss
     @State private var draft: ProgramWeek?
 
     var body: some View {
@@ -20,7 +21,10 @@ struct ScheduleView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
-                Button("Save") { if let draft { store.mutate { $0.saveSchedule(draft) } } }
+                Button("Save") {
+                    if let draft { store.mutate { $0.saveSchedule(draft) } }
+                    dismiss()
+                }
                     .disabled(draft == store.db.scheduleTemplate)
             }
         }

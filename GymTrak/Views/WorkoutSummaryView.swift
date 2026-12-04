@@ -21,78 +21,67 @@ struct WorkoutSummaryView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(title).font(.largeTitle.bold())
-                        Text(subtitle).font(.subheadline).foregroundStyle(.secondary)
+                        Text(title).font(.system(size: 34, weight: .bold)).foregroundStyle(Page.text)
+                        Text(subtitle).font(.subheadline).foregroundStyle(Page.secondary).monospacedDigit()
                     }
 
                     if done.isEmpty {
-                        Text("Nothing logged.").foregroundStyle(.secondary)
+                        Text("Nothing logged.").foregroundStyle(Page.secondary)
                     }
 
                     if !prs.isEmpty {
-                        section("PRs") {
+                        PageSection("PRs") {
                             ForEach(Array(prs.enumerated()), id: \.offset) { _, pr in
                                 HStack {
-                                    Text(pr.0.name)
-                                    Image(systemName: "trophy.fill").foregroundStyle(Theme.lift)
+                                    Text(pr.0.name).foregroundStyle(Page.text)
+                                    Image(systemName: "trophy").foregroundStyle(Page.secondary)
                                     Spacer()
                                     Text([.weight, .dumbbell].contains(pr.0.effectiveLoadType)
                                          ? "\(fmtNum(pr.before)) → \(fmtNum(pr.now))"
                                          : "New best")
-                                        .foregroundStyle(.secondary).monospacedDigit()
+                                        .foregroundStyle(Page.secondary).monospacedDigit()
                                 }
                             }
                         }
                     }
 
                     if !exercises.isEmpty {
-                        section("Next time") {
+                        PageSection("Next time") {
                             ForEach(exercises) { ex in
                                 let a = db.liftAdvice(for: ex)
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Label {
-                                        Text(a.target).font(.subheadline.weight(.semibold))
-                                    } icon: {
-                                        Image(systemName: a.icon).foregroundStyle(Theme.lift)
-                                    }
-                                    .labelStyle(CoachLabelStyle())
-                                    Text(ex.name)
-                                        .font(.caption).foregroundStyle(.secondary)
+                                // Same two columns as the day page: name left, target right.
+                                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                                    Text(ex.name).foregroundStyle(Page.text).lineLimit(1).minimumScaleFactor(0.8)
+                                    Spacer(minLength: 8)
+                                    Text(a.target).fontWeight(.semibold).foregroundStyle(Page.text).monospacedDigit().lineLimit(1)
                                 }
+                                .padding(.vertical, 4)
                             }
                         }
                     }
                 }
-                .padding(20)
+                .padding(20).padding(.top, 12)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .safeAreaInset(edge: .bottom) {
-                VStack(spacing: 12) {
-                    Button { dismiss() } label: {
-                        Text("Done")
-                            .font(.headline)
-                            .frame(maxWidth: .infinity).padding(.vertical, 14)
-                            .background(Theme.lift, in: RoundedRectangle(cornerRadius: 14))
-                            .foregroundStyle(Theme.onLift)
-                    }
-                    Button("Undo finish") {
+                VStack(spacing: 0) {
+                    PrimaryButton(title: "Done", icon: "checkmark") { dismiss() }
+                    Button {
                         store.mutate { $0.reopenSession(sessionId) }
                         nav.reopenAfterSummary = true
                         dismiss()
+                    } label: {
+                        Text("Undo Finish").font(.subheadline).foregroundStyle(Page.secondary)
+                            .frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
                     }
-                    .font(.subheadline).foregroundStyle(.secondary)
+                    .buttonStyle(.plain)
                 }
-                .padding(.horizontal, 20).padding(.bottom, 8)
-                .frame(maxWidth: .infinity)
-                .background(.bar)
+                .padding(.horizontal, 20).padding(.top, 10)
+                .background(Page.bg)
+                .overlay(alignment: .top) { Rectangle().fill(Page.divider).frame(height: 1) }
             }
-        }
-    }
-
-    private func section<Content: View>(_ title: String, @ViewBuilder _ content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(title.uppercased()).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-            content()
+            .background(Page.bg)
+            .presentationBackground(Page.bg)
         }
     }
 }

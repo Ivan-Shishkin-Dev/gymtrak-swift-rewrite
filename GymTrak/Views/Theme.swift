@@ -118,7 +118,7 @@ enum Page {
     static let bg = Color(light: 0xFFFFFF, dark: 0x191919)
     static let text = Color(light: 0x37352F, dark: 0xD3D3D3)
     static let secondary = Color(light: 0x787774, dark: 0x9B9A97)
-    static let tertiary = Color(light: 0xB4B4B0, dark: 0x5A5A5A)
+    static let tertiary = Color(light: 0x9A9A96, dark: 0x757575)
     static let divider = Color(light: 0xE9E9E7, dark: 0x2F2F2F)
     static let fill = Color(light: 0xF1F1EF, dark: 0x252525)
 }
@@ -191,8 +191,11 @@ struct Chip: View {
                 .padding(.horizontal, 12).padding(.vertical, 6)
                 .foregroundStyle(selected ? Page.bg : Page.text)
                 .background(selected ? Page.text : Page.fill, in: Capsule())
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 

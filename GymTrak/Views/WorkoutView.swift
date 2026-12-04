@@ -79,7 +79,7 @@ struct WorkoutView: View {
                 }
             }
             .safeAreaInset(edge: .top, spacing: 0) {
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 4) {
                     GeometryReader { geo in
                         ZStack(alignment: .leading) {
                             Capsule().fill(Page.divider)
@@ -94,7 +94,7 @@ struct WorkoutView: View {
                         }
                     }
                 }
-                .padding(.horizontal, 20).padding(.bottom, 10)
+                .padding(.horizontal, 20).padding(.bottom, 4)
                 .background(Page.bg)
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -146,7 +146,7 @@ struct WorkoutView: View {
             Button("Finish") { finish(session: session, day: day) }
             Button("Keep Going", role: .cancel) {}
         } message: {
-            Text("\(total - done) sets left.")
+            Text(total - done == 1 ? "1 set left." : "\(total - done) sets left.")
         }
         .confirmationDialog("Discard this workout?", isPresented: $confirmDiscard, titleVisibility: .visible) {
             Button("Discard", role: .destructive) {
@@ -189,6 +189,7 @@ struct WorkoutView: View {
                     Label("Discard Workout", systemImage: "trash")
                 }
             } label: { Image(systemName: "ellipsis") }
+                .accessibilityLabel("Workout options")
         }
     }
 
@@ -224,10 +225,7 @@ struct WorkoutView: View {
                             Spacer(minLength: 0)
                             // Machine taken: push this exercise to the end of today's workout.
                             if groups.contains(where: { $0.ex.id != group.ex.id && !$0.isDone }) {
-                                Button("Later") { doLater(group.ex) }
-                                    .font(.subheadline).foregroundStyle(Page.text)
-                                    .padding(.horizontal, 12).padding(.vertical, 6)
-                                    .background(Page.fill, in: Capsule())
+                                Button { doLater(group.ex) } label: { pill("Later") }
                                     .buttonStyle(.plain)
                                     .accessibilityLabel("Do \(group.ex.name) later")
                             }
@@ -240,10 +238,8 @@ struct WorkoutView: View {
                             setDots(list, current: active.row.id)
                             if warm {
                                 Spacer()
-                                Button("Skip Warm-ups") { skipWarmups(group.ex) }
-                                    .font(.subheadline).foregroundStyle(Page.text)
-                                    .padding(.horizontal, 12).padding(.vertical, 6)
-                                    .background(Page.fill, in: Capsule())
+                                Button { skipWarmups(group.ex) } label: { pill("Skip Warm-ups") }
+                                    .buttonStyle(.plain)
                             }
                         }
                     }
@@ -304,6 +300,16 @@ struct WorkoutView: View {
         }
     }
 
+    /// A small gray pill button label. The whole pill, plus a little room around it, takes the tap.
+    private func pill(_ title: String) -> some View {
+        Text(title)
+            .font(.subheadline).foregroundStyle(Page.text)
+            .padding(.horizontal, 12).padding(.vertical, 6)
+            .background(Page.fill, in: Capsule())
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+    }
+
     /// The coach's target as property rows, plus a nudge after a set that looked easy or hard.
     @ViewBuilder
     private func coachRows(_ ex: Exercise, setIndex: Int) -> some View {
@@ -343,25 +349,28 @@ struct WorkoutView: View {
                         .foregroundStyle(on ? Page.bg : Page.text)
                         .frame(width: 44, height: 32)
                         .background(on ? Page.text : Page.fill, in: Capsule())
+                        .frame(height: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(n == 3 ? "3 or more reps left" : "\(n) reps left")
                 .accessibilityAddTraits(on ? .isSelected : [])
             }
         }
-        .padding(.vertical, 14)
+        .padding(.vertical, 8)
     }
 
     /// One dot per set: filled when done, ringed for the current one. Tap a done dot to undo it.
     private func setDots(_ sets: [WorkoutSet], current: String) -> some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 0) {
             ForEach(sets) { s in
                 Button { toggle(s, ex: nil) } label: {
                     Circle()
                         .fill(s.isDone ? Page.text : Page.divider)
                         .frame(width: 8, height: 8)
                         .overlay(Circle().stroke(Page.text, lineWidth: 1.5).frame(width: 13, height: 13).opacity(s.id == current ? 1 : 0))
-                        .frame(width: 18, height: 18)
+                        .frame(width: 24, height: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .disabled(!s.isDone)
@@ -472,35 +481,49 @@ struct WorkoutView: View {
                 store.mutate { $0.removeExerciseFromSession(session.id, exerciseId: ex.id) }
             } label: { Label("Remove", systemImage: "trash") }
         } label: {
-            Image(systemName: "ellipsis").foregroundStyle(Page.secondary).frame(width: 30, height: 24)
+            Image(systemName: "ellipsis").foregroundStyle(Page.secondary)
+                .frame(width: 44, height: 32, alignment: .trailing)
+                .contentShape(Rectangle())
         }
+        .accessibilityLabel("\(ex.name) options")
     }
 
     /// A Notion-style to-do: square checkbox, set number, load and reps; done sets are struck through.
     private func setRow(_ st: WorkoutSet, label: String, ex: Exercise, isActive: Bool) -> some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 0) {
             Button { toggle(st, ex: ex) } label: {
                 Image(systemName: st.isDone ? "checkmark.square.fill" : "square")
                     .font(.title3)
                     .foregroundStyle(st.isDone ? Page.text : isActive ? Page.text : Page.tertiary)
+                    .frame(width: 36, height: 44, alignment: .leading)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel(st.isDone ? "Mark \(label) not done" : "Mark \(label) done")
 
-            Text(label).foregroundStyle(label.hasPrefix("W") ? Page.tertiary : Page.secondary).frame(width: 50, alignment: .leading)
-            Button(st.weight.isEmpty ? "—" : st.weight) { loadTarget = SetEdit(row: st, ex: ex) }
-                .buttonStyle(.plain)
-                .font(.number(19))
-                .foregroundStyle(st.weight.isEmpty ? Page.secondary : Page.text)
-                .strikethrough(st.isDone, color: Page.secondary)
-            Spacer()
-            Button(st.reps.isEmpty ? "Reps" : st.reps) { repsTarget = SetEdit(row: st, ex: ex) }
-                .buttonStyle(.plain)
-                .font(.number(17))
-                .foregroundStyle(Page.secondary)
-                .strikethrough(st.isDone, color: Page.secondary)
+            Text(label).foregroundStyle(label.hasPrefix("W") ? Page.tertiary : Page.secondary).frame(width: 60, alignment: .leading)
+            // Load takes the middle of the row and reps the right end, so both are easy to hit.
+            Button { loadTarget = SetEdit(row: st, ex: ex) } label: {
+                Text(st.weight.isEmpty ? "—" : st.weight)
+                    .font(.number(19))
+                    .foregroundStyle(st.weight.isEmpty ? Page.secondary : Page.text)
+                    .strikethrough(st.isDone, color: Page.secondary)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(label) load, \(st.weight.isEmpty ? "not set" : st.weight)")
+            Button { repsTarget = SetEdit(row: st, ex: ex) } label: {
+                Text(st.reps.isEmpty ? "Reps" : st.reps)
+                    .font(.number(17))
+                    .foregroundStyle(Page.secondary)
+                    .strikethrough(st.isDone, color: Page.secondary)
+                    .frame(minWidth: 64, minHeight: 44, alignment: .trailing)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(label) reps, \(st.reps.isEmpty ? "not set" : bareReps(st.reps))")
         }
-        .padding(.vertical, 8)
         .padding(.horizontal, isActive ? 8 : 0)
         .background(isActive ? Page.fill : .clear, in: RoundedRectangle(cornerRadius: 6))
         .opacity(st.isDone ? 0.6 : 1)

@@ -65,8 +65,9 @@ struct HistoryView: View {
     /// "This week", "Last week", or the dates, with arrows that only show when there's a week to go to.
     private func weekPicker(monday: String, sunday: String, canGoBack: Bool) -> some View {
         HStack {
-            Button { weekOffset -= 1 } label: { Image(systemName: "chevron.left").frame(width: 36, height: 36) }
+            Button { weekOffset -= 1 } label: { Image(systemName: "chevron.left").frame(width: 44, height: 44).contentShape(Rectangle()) }
                 .disabled(!canGoBack).opacity(canGoBack ? 1 : 0)
+                .accessibilityLabel("Previous week")
             Spacer()
             VStack(spacing: 1) {
                 Text(weekOffset == 0 ? "This week" : weekOffset == -1 ? "Last week" : DateKey.label(monday, "MMMM d"))
@@ -75,8 +76,9 @@ struct HistoryView: View {
                     .font(.caption).foregroundStyle(Page.secondary)
             }
             Spacer()
-            Button { weekOffset += 1 } label: { Image(systemName: "chevron.right").frame(width: 36, height: 36) }
+            Button { weekOffset += 1 } label: { Image(systemName: "chevron.right").frame(width: 44, height: 44).contentShape(Rectangle()) }
                 .disabled(weekOffset >= 0).opacity(weekOffset >= 0 ? 0 : 1)
+                .accessibilityLabel("Next week")
         }
         .font(.subheadline.weight(.semibold))
         .foregroundStyle(Page.secondary)
@@ -141,11 +143,14 @@ struct SessionDetailView: View {
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar(removing: .title)
+            .toolbarBackground(Page.bg, for: .navigationBar)
+            .toolbarBackgroundVisibility(.visible, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
                         Button("Delete Workout", systemImage: "trash", role: .destructive) { confirmDelete = true }
                     } label: { Image(systemName: "ellipsis") }
+                        .accessibilityLabel("Workout options")
                 }
             }
             .confirmationDialog("Delete this workout?", isPresented: $confirmDelete, titleVisibility: .visible) {
@@ -208,6 +213,8 @@ struct RunDetailView: View {
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar(removing: .title)
+            .toolbarBackground(Page.bg, for: .navigationBar)
+            .toolbarBackgroundVisibility(.visible, for: .navigationBar)
         } else {
             ContentUnavailableView("Run not found", systemImage: "questionmark")
         }

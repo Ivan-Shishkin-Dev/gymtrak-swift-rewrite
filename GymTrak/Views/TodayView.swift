@@ -399,18 +399,20 @@ struct TrackRecord: View {
         let todayKey = DateKey.key(Date())
         let earliest = days.first.map { String($0.date.prefix(7)) } ?? monthKey
 
-        VStack(spacing: 10) {
+        VStack(spacing: 4) {
             HStack {
                 // Arrows only show when there's a month to go to.
                 let canBack = focus == nil && monthKey > earliest
                 let canForward = focus == nil && monthOffset < 0
-                Button { monthOffset -= 1 } label: { Image(systemName: "chevron.left") }
+                Button { monthOffset -= 1 } label: { Image(systemName: "chevron.left").frame(width: 44, height: 36).contentShape(Rectangle()) }
                     .disabled(!canBack).opacity(canBack ? 1 : 0)
+                    .accessibilityLabel("Previous month")
                 Spacer()
                 Text(DateKey.label(DateKey.key(month), "MMMM yyyy")).font(.subheadline.weight(.semibold)).foregroundStyle(Page.text)
                 Spacer()
-                Button { monthOffset += 1 } label: { Image(systemName: "chevron.right") }
+                Button { monthOffset += 1 } label: { Image(systemName: "chevron.right").frame(width: 44, height: 36).contentShape(Rectangle()) }
                     .disabled(!canForward).opacity(canForward ? 1 : 0)
+                    .accessibilityLabel("Next month")
             }
             .font(.subheadline.weight(.semibold))
             .foregroundStyle(Page.secondary)

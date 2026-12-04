@@ -161,8 +161,8 @@ struct ResumeBanner: View {
                     .foregroundStyle(Theme.onLift)
             }
             .padding(.horizontal).padding(.vertical, 16)
-            .background(Color(.secondarySystemBackground))
-            .overlay(alignment: .top) { Rectangle().fill(Color(.separator)).frame(height: 0.5) }
+            .background(Page.fill)
+            .overlay(alignment: .top) { Rectangle().fill(Page.divider).frame(height: 1) }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

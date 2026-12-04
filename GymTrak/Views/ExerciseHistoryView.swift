@@ -41,6 +41,8 @@ struct ExerciseHistoryView: View {
                 }
             }
         }
+        .pageBackground()
+        .background(Page.bg)
         .navigationTitle(ex.name)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

@@ -7,6 +7,7 @@ struct SettingsView: View {
     @Environment(RestTimer.self) private var rest
     @Environment(Connections.self) private var connections
     @State private var importing = false
+    @State private var importFile: URL?
     @State private var importError: String?
     @State private var coachTick = 0
     @AppStorage(RestTimer.autoKey) private var restAuto = true
@@ -98,9 +99,18 @@ struct SettingsView: View {
                 Label { Text("Import Backup") } icon: { IconBadge(systemName: "square.and.arrow.down", color: .indigo) }
             }
             .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
-                do { try store.importBackup(from: result.get()); importError = nil }
-                catch { importError = "Not a GymTrak backup." }
+                // Import replaces everything, so ask first.
+                if let url = try? result.get() { importFile = url } else { importError = "Couldn't open that file." }
             }
+            .confirmationDialog("Replace everything with this backup?",
+                                isPresented: Binding(get: { importFile != nil }, set: { if !$0 { importFile = nil } }),
+                                titleVisibility: .visible) {
+                Button("Replace", role: .destructive) {
+                    guard let url = importFile else { return }
+                    do { try store.importBackup(from: url); importError = nil }
+                    catch { importError = "Not a GymTrak backup." }
+                }
+            } message: { Text("Everything on this iPhone is replaced.") }
             NavigationLink { BackupsView() } label: {
                 Label { Text("Daily Backups") } icon: { IconBadge(systemName: "clock.arrow.circlepath", color: .indigo) }
             }
@@ -134,6 +144,7 @@ struct BackupExport: Transferable {
 /// The automatic daily copies. Tap one to go back to it.
 struct BackupsView: View {
     @Environment(Store.self) private var store
+    @Environment(\.dismiss) private var dismiss
     @State private var copies: [BackupCopy] = []
     @State private var target: BackupCopy?
     @State private var error: String?
@@ -164,7 +175,7 @@ struct BackupsView: View {
                             isPresented: Binding(get: { target != nil }, set: { if !$0 { target = nil } }), titleVisibility: .visible) {
             Button("Restore", role: .destructive) {
                 guard let t = target else { return }
-                do { try store.importBackup(from: t.url); error = nil }
+                do { try store.importBackup(from: t.url); error = nil; dismiss() }
                 catch { self.error = "Couldn't read that copy." }
             }
         } message: { Text("Replaces everything since then.") }
