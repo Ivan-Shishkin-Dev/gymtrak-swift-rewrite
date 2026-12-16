@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import Testing
 @testable import GymTrak
 
@@ -100,6 +101,7 @@ struct SessionTests {
         snap.updateSetLoad(sets[0].id, weight: "105 lb", reps: "× 5")
         snap.toggleSet(sets[0].id)
         snap.updateSetLoad(sets[1].id, weight: "500 lb", reps: "× 6") // never ticked
+        snap.queuePlanSave(id, exerciseId: "press", enabled: true)
         snap.finishSession(id)
 
         let session = snap.sessions.first { $0.id == id }!
@@ -123,7 +125,7 @@ struct SessionTests {
         var (snap, day) = fixture()
         let a = snap.startSession(day: day, options: StartOptions(scheduledDate: "2026-09-01"))
         #expect(snap.startSession(day: day, options: StartOptions(scheduledDate: "2026-09-01")) == a)
-        let b = snap.startSession(day: day, options: StartOptions(scheduledDate: "2026-09-02"))
+        let b = snap.startSession(day: day, options: StartOptions(scheduledDate: "2026-09-02"), replacingOpen: true)
         #expect(b != a)
         #expect(snap.sessions.map(\.id) == [b])
     }
@@ -771,6 +773,7 @@ struct WarmupTests {
         snap.updateSetLoad(w[0].id, weight: "95 lb", reps: "× 10")
         let ticked = snap.toggleSet(w[0].id)
         #expect(ticked)
+        snap.queuePlanSave(id, exerciseId: snap.exercises[0].id, enabled: true)
         snap.finishSession(id)
         #expect(snap.exercises[0].warmupRows == [SetRow(weight: "95 lb", reps: "× 10"), SetRow(weight: "160 lb", reps: "× 4")])
         #expect(snap.exercises[0].setRows == [SetRow(weight: "200 lb", reps: "× 5"), SetRow(weight: "190 lb", reps: "× 6")])
@@ -916,5 +919,212 @@ struct WarmupTests {
         #expect(store.db.days.count == 1)
         let kept = try JSONDecoder().decode(Snapshot.self, from: Data(contentsOf: dir.appending(path: "Backups/gymtrak-before-restore.json")))
         #expect(kept.days.count == 2)
+    }
+}
+
+extension QoLTests {
+    @Test func cancelledAndDiscardedAdditionsLeavePlanUntouched() throws {
+        var db = snap()
+        let baseline = db.exercises
+        let id = db.startSession(day: db.days[0])
+        var ex = baseline[0]
+        ex.id = "new"
+        ex.name = "   "
+        let invalid = db.saveSessionExercise(ex, in: id, saveToPlan: true)
+        #expect(!invalid)
+        #expect(db.sets(of: id).count == 4)
+        ex.name = "New movement"
+        ex.warmup = true
+        db.saveSessionExercise(ex, in: id, saveToPlan: true)
+        db.removeExerciseFromSession(id, exerciseId: "r")
+        db.reorderSession(id, ids: ["new", "c", "b"])
+        #expect(db.exercises == baseline)
+        db = try JSONDecoder().decode(Snapshot.self, from: JSONEncoder().encode(db))
+        #expect(db.pendingItems(db.openLift()!).first?.warmup == true)
+        db.discardSession(id)
+        #expect(db.exercises == baseline)
+        #expect(db.sets.isEmpty && db.warmups(of: id).isEmpty)
+    }
+
+    @Test func finishReopenDiscardAndSelectedSave() throws {
+        var db = snap()
+        let plan = db.exercises
+        let id = db.startSession(day: db.days[0], now: 1)
+        let row = db.sets[0]
+        db.updateSetLoad(row.id, weight: "210 lb", reps: "× 7")
+        db.toggleSet(row.id)
+        db.setRIR(row.id, 2)
+        db.removeSet(row.id)
+        db.removeExerciseFromSession(id, exerciseId: "b")
+        db.addSetToSession(id, exerciseId: "b")
+        db.removeSet(db.sets.last!.id)
+        var ex = plan[0]
+        ex.name = "Wide bench"
+        db.saveSessionExercise(ex, in: id, saveToPlan: false)
+        db.deferExercise(id, exerciseId: "r")
+        db.reorderSession(id, ids: ["c", "b", "r"])
+        let resumed = db.startSession(day: db.days[0])
+        #expect(resumed == id)
+        db.finishSession(id)
+        #expect(db.exercises == plan)
+        db.reopenSession(id)
+        #expect(db.sessionExercises(db.openLift()!).map(\.id) == ["c", "b", "r"])
+        #expect(db.anySet(row.id)?.isDone == true && db.anySet(row.id)?.rir == 2)
+        #expect(db.anySet(row.id)?.exerciseName == "Wide bench")
+        db.queuePlanSave(id, exerciseId: "b", enabled: true)
+        ex.id = "new"
+        ex.name = "Cable press"
+        db.saveSessionExercise(ex, in: id, saveToPlan: true)
+        db.sessions[0].saveOrder = true
+        db.finishSession(id)
+        #expect(db.exercises(of: 1).map(\.id) == ["c", "b", "r", "new"])
+        #expect(db.exercises.first?.weight == "210 lb")
+        db = try JSONDecoder().decode(Snapshot.self, from: JSONEncoder().encode(db))
+        db.reopenSession(id)
+        #expect(db.exercises == plan)
+        db.finishSession(id)
+        #expect(db.exercises.filter { $0.id == "new" }.count == 1)
+        db.reopenSession(id)
+        db.discardSession(id)
+        #expect(db.exercises == plan)
+    }
+
+    @Test func oldBackupRecoversOrphansAndPlanEditsDoNotChangeLiveSets() throws {
+        var db = snap()
+        let id = db.startSession(day: db.days[0])
+        db.sessions[0].routine = nil
+        db.deleteExercise("r")
+        db = try JSONDecoder().decode(Snapshot.self, from: JSONEncoder().encode(db))
+        #expect(db.pendingItems(db.openLift()!).count == 4)
+        db.reorderSession(id, ids: ["c", "b", "r"])
+        db.deleteExercise("c")
+        #expect(db.pendingItems(db.openLift()!).first?.ex.id == "c")
+        let plan = db.exercises
+        db.finishSession(id)
+        #expect(db.exercises == plan)
+    }
+}
+
+struct DraftTests {
+    @Test func preservesLegacyAndValidatesNewLoads() {
+        let legacy = SetRow(weight: "unusual", reps: "AMRAP")
+        var row = DraftRow(legacy, type: .weight)
+        #expect(row.result(.weight) == legacy)
+        row.reps = "8"
+        row.load = "22,5"
+        #expect(row.result(.dumbbell) == SetRow(weight: "22.5 lb", reps: "× 8"))
+        row.load = "5+25"
+        #expect(row.result(.plates)?.weight == "5 pl + 25")
+        row.load = "Max + 10"
+        #expect(row.result(.machine)?.weight == "Max + 10")
+        row.load = "-10"
+        #expect(row.result(.bodyweight)?.weight == "−10")
+        row.load = "1oops"
+        #expect(row.result(.weight) == nil)
+        row.reps = ""
+        #expect(row.result(.free) == nil)
+    }
+}
+
+extension QoLTests {
+    @Test func fullSessionThroughDiskAndUndo() throws {
+        var db = snap()
+        db.exercises[0].warmup = true
+        let plan = db.exercises
+        let id = db.startSession(day: db.days[0])
+        let warm = try #require(db.nextSet())
+        #expect(warm.warmup)
+        let first = db.pendingItems(db.openLift()!)[0].set
+        db.toggleSet(first.id)
+        let undo = WorkoutCheckpoint(db.openLift()!, db: db, label: "skip")
+        db.skipWarmups(id, exerciseId: "b")
+        #expect(db.nextSet()?.warmup == false)
+        undo.restore(in: &db)
+        #expect(db.nextSet()?.warmup == true)
+        db.skipWarmups(id, exerciseId: "b")
+        let st = db.pendingItems(db.openLift()!)[0].set
+        db.updateSetLoad(st.id, weight: "230 lb", reps: "× 9")
+        db.toggleSet(st.id)
+        db.deferExercise(id, exerciseId: "b")
+        db.reorderSession(id, ids: ["c", "r", "b"])
+        db.addSetToSession(id, exerciseId: "c")
+        let added = db.sets.last!
+        db.removeSet(added.id)
+        #expect(db.anySet(added.id) == nil)
+        db = try JSONDecoder().decode(Snapshot.self, from: JSONEncoder().encode(db))
+        #expect(db.nextSet()?.exercise == "Curl")
+        #expect(db.anySet(st.id)?.isDone == true)
+        for item in db.pendingItems(db.openLift()!) { db.toggleSet(item.set.id) }
+        db.finishSession(id)
+        #expect(db.sets(of: id).filter(\.isDone).count == 4)
+        #expect(db.exercises == plan)
+        db.reopenSession(id)
+        #expect(db.pendingItems(db.openLift()!).isEmpty)
+        #expect(db.anySet(st.id)?.weight == "230 lb")
+        #expect(db.warmups(of: id).first?.isDone == true)
+    }
+}
+
+extension QoLTests {
+    @Test func newerPlanEditSurvivesFinishAndCoachUsesHistory() {
+        var db = snap()
+        let id = db.startSession(day: db.days[0], now: 1000)
+        let st = db.sets[0]
+        db.updateSetLoad(st.id, weight: "210 lb", reps: "× 6")
+        db.toggleSet(st.id)
+        db.queuePlanSave(id, exerciseId: "r", enabled: true)
+        db.updateExercise("r", now: 1100) { $0.name = "Manual edit" }
+        #expect(db.conflictingPlanEdits(db.openLift()!))
+        db.finishSession(id, now: 1200)
+        #expect(db.exercises[1].name == "Manual edit")
+        #expect(db.exercises[0].weight == "200 lb")
+        #expect(db.coachBaseline(db.exercises[0]).rows.first?.weight == "210 lb")
+        db.updateExercise("b", now: 1300) { $0.name = "New setup" }
+        #expect(db.coachBaseline(db.exercises[0]).rows.first?.weight == "200 lb")
+    }
+}
+
+extension QoLTests {
+    @Test func removePendingSetKeepsCompletedIdentityAndNumbering() {
+        var db = snap()
+        let id = db.startSession(day: db.days[0])
+        let first = db.sets[0], second = db.sets[1]
+        db.toggleSet(second.id)
+        db.removeSet(first.id)
+        #expect(db.anySet(second.id)?.isDone == true)
+        #expect(db.anySet(second.id)?.setIndex == 0)
+        db.addSetToSession(id, exerciseId: "b")
+        #expect(db.sets.last?.setIndex == 1)
+    }
+
+    @Test @MainActor func backupAndRestoreActiveSession() throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: newID())
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let url = dir.appending(path: "preview.json")
+        var db = snap()
+        let plan = db.exercises
+        let id = db.startSession(day: db.days[0])
+        db.toggleSet(db.sets[0].id)
+        db.reorderSession(id, ids: ["r", "c", "b"])
+        db.queuePlanSave(id, exerciseId: "b", enabled: true)
+        let imported = dir.appending(path: "export.json")
+        try JSONEncoder().encode(db).write(to: imported)
+        let store = Store(fileURL: url, seedIfEmpty: false)
+        try store.importBackup(from: imported)
+        let restored = Store(fileURL: url).db
+        #expect(restored.openLift()?.saveExerciseIDs == ["b"])
+        #expect(restored.nextSet()?.exercise == "Row")
+        #expect(restored.sets == db.sets)
+        #expect(restored.exercises == plan)
+    }
+
+    @Test @MainActor func contrastAcrossAccentPresets() {
+        for preset in Appearance.presets {
+            let color = Color(hex: preset.hex)
+            let dark = color.contrasting(withDark: true).luminance
+            let light = color.contrasting(withDark: false).luminance
+            #expect((dark + 0.05) / (Color(hex: 0x202125).luminance + 0.05) >= 4.5)
+            #expect((Color(hex: 0xF1F1EF).luminance + 0.05) / (light + 0.05) >= 4.5)
+        }
     }
 }

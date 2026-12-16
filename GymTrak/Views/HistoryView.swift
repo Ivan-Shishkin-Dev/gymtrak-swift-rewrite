@@ -5,6 +5,7 @@ struct HistoryView: View {
     @Environment(Store.self) private var store
     @Environment(Connections.self) private var connections
     @State private var weekOffset = 0
+    @State private var trends = false
 
     var body: some View {
         let db = store.db
@@ -18,7 +19,7 @@ struct HistoryView: View {
 
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 28) {
+                VStack(alignment: .leading, spacing: 20) {
                     VStack(alignment: .leading, spacing: 14) {
                         weekPicker(monday: monday, sunday: sunday, canGoBack: monday > earliest)
                         // The month with this week lit up; tapping a day opens it and moves to its week.
@@ -29,12 +30,15 @@ struct HistoryView: View {
                             let days = DateKey.calendar.dateComponents([.day], from: DateKey.date(thisMonday), to: DateKey.date(picked)).day ?? 0
                             weekOffset = Int((Double(days) / 7).rounded())
                         }
-                        VStack(alignment: .leading, spacing: 0) {
-                            PropertyRow(icon: "dumbbell", label: "Workouts") { Text("\(s.workouts)") }
-                            PropertyRow(icon: "figure.run", label: "Runs") { Text("\(s.runs)") }
-                            PropertyRow(icon: "location", label: "Miles") { Text(s.runMiles > 0 ? String(format: "%.1f mi", s.runMiles) : "—") }
-                            PropertyRow(icon: "clock", label: "Avg workout") { Text(s.avgWorkoutMinutes.map { "\(Int($0.rounded())) min" } ?? "—") }
+                        MetricStrip {
+                            Metric(title: "Lifts", value: "\(s.workouts)", icon: "dumbbell")
+                            Metric(title: "Runs", value: "\(s.runs)", icon: "figure.run")
+                            Metric(title: "Miles", value: s.runMiles > 0 ? String(format: "%.1f", s.runMiles) : "—", icon: "location")
+                            Metric(title: "Avg lift", value: s.avgWorkoutMinutes.map { "\(Int($0.rounded()))m" } ?? "—", icon: "clock")
                         }
+                    }
+                    PrimaryButton(title: "Exercise trends", icon: "chart.line.uptrend.xyaxis", muted: true) {
+                        trends = true
                     }
                     PageSection("Activity") {
                         if entries.isEmpty {
@@ -51,10 +55,11 @@ struct HistoryView: View {
                 }
                 .padding(.horizontal, 20)
                 .padding(.top, 4)
-                .padding(.bottom, 110)
+                .padding(.bottom, 24)
             }
             .background(Page.bg)
-            .topLeftTitle("History")
+            .navigationTitle("History").navigationBarTitleDisplayMode(.large)
+            .sheet(isPresented: $trends) { TrendBrowser() }
             .navigationDestination(for: SessionRef.self) { SessionDetailView(sessionId: $0.id) }
             .navigationDestination(for: RunRef.self) { RunDetailView(runId: $0.id) }
             .navigationDestination(for: String.self) { DayScreen(date: $0) }
@@ -92,19 +97,20 @@ struct SessionDetailView: View {
     @Environment(Store.self) private var store
     @Environment(\.dismiss) private var dismiss
     @State private var confirmDelete = false
+    @State private var history: Exercise?
 
     var body: some View {
         let db = store.db
         if let session = db.sessions.first(where: { $0.id == sessionId }) {
             let done = db.sets(of: sessionId).filter(\.isDone)
             let prNames = Set(db.prs(sessionId: sessionId).map(\.0.name))
-            let groups = Dictionary(grouping: done, by: \.exerciseName)
+            let groups = Dictionary(grouping: done, by: \.exerciseId)
             let order = done.sorted { ($0.completedAt ?? 0, $0.setIndex) < ($1.completedAt ?? 0, $1.setIndex) }
-                .map(\.exerciseName).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
+                .map(\.exerciseId).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
             let title = session.dayNameSnapshot ?? db.day(session.dayId)?.name ?? "Workout"
 
             ScrollView {
-                VStack(alignment: .leading, spacing: 28) {
+                VStack(alignment: .leading, spacing: 20) {
                     VStack(alignment: .leading, spacing: 0) {
                         Text(title).font(.system(size: 34, weight: .bold)).foregroundStyle(Page.text).padding(.bottom, 10)
                         PropertyRow(icon: "calendar", label: "Date") { Text(DateKey.label(session.slotDate, "EEEE, MMMM d")) }
@@ -120,10 +126,18 @@ struct SessionDetailView: View {
                         }
                     }
                     if done.isEmpty { Text("Nothing logged.").foregroundStyle(Page.secondary) }
-                    ForEach(order, id: \.self) { name in
-                        PageSection(name, trailing: { if prNames.contains(name) { Image(systemName: "trophy") } }) {
+                    ForEach(order, id: \.self) { key in
+                        let name = groups[key]?.first?.exerciseName ?? "Exercise"
+                        PageSection(name, trailing: {
+                            if prNames.contains(name) { Image(systemName: "trophy") }
+                            if let ex = db.sessionExercises(session).first(where: { $0.id == key }) {
+                                Button { history = ex } label: {
+                                    Image(systemName: "chart.line.uptrend.xyaxis").frame(width: 44, height: 44)
+                                }.accessibilityLabel("Trends for \(name)")
+                            }
+                        }) {
                             VStack(spacing: 0) {
-                                ForEach(groups[name, default: []].sorted { $0.setIndex < $1.setIndex }) { st in
+                                ForEach(groups[key, default: []].sorted { $0.setIndex < $1.setIndex }) { st in
                                     HStack {
                                         Text("Set \(st.setIndex + 1)").foregroundStyle(Page.secondary)
                                         Spacer()
@@ -153,6 +167,7 @@ struct SessionDetailView: View {
                         .accessibilityLabel("Workout options")
                 }
             }
+            .sheet(item: $history) { ex in NavigationStack { ExerciseHistoryView(ex: ex) } }
             .confirmationDialog("Delete this workout?", isPresented: $confirmDelete, titleVisibility: .visible) {
                 Button("Delete Workout", role: .destructive) {
                     store.mutate { $0.deleteSession(sessionId) }

@@ -13,14 +13,14 @@ final class Appearance {
         let hex: UInt32
     }
 
-    /// "matte" is the Batman default: graphite surfaces, near-white accent.
+    /// Existing color choices are preserved.
     static let presets: [Preset] = [
         .init(id: "matte", name: "Matte", hex: 0xE8E8EA),
         .init(id: "green", name: "Green", hex: 0x34C759),
         .init(id: "blue", name: "Blue", hex: 0x0A84FF),
         .init(id: "purple", name: "Purple", hex: 0xBF5AF2),
         .init(id: "pink", name: "Pink", hex: 0xFF375F),
-        .init(id: "red", name: "Red", hex: 0xFF453A),
+        .init(id: "mint", name: "Mint", hex: 0x7BE4C5),
         .init(id: "orange", name: "Orange", hex: 0xFF9F0A),
         .init(id: "gold", name: "Gold", hex: 0xD4AF37),
     ]
@@ -33,12 +33,11 @@ final class Appearance {
 
     private init() {
         let d = UserDefaults.standard
-        accentID = d.string(forKey: "gt_accent") ?? "matte"
+        let previous = d.string(forKey: "gt_accent")
+        accentID = previous == "red" ? "mint" : previous ?? "mint"
         customHex = UInt32(d.integer(forKey: "gt_accent_custom") == 0 ? 0x34C759 : d.integer(forKey: "gt_accent_custom"))
         matteBackground = d.object(forKey: "gt_matte") as? Bool ?? true
     }
-
-    var isMatte: Bool { accentID == "matte" }
 
     var accent: Color {
         if accentID == "custom" { return Color(hex: customHex) }
@@ -56,18 +55,20 @@ final class Appearance {
 @MainActor
 enum Theme {
     /// Accent for buttons, icons and highlights.
-    static var lift: Color { Appearance.shared.accent }
+    static var lift: Color {
+        let color = Appearance.shared.accent
+        let light = color.contrasting(withDark: false)
+        let dark = color.contrasting(withDark: true)
+        return Color(light: light.hexValue, dark: dark.hexValue)
+    }
     /// Text/icons drawn on top of an accent fill.
-    static var onLift: Color { lift.isLight ? .black : .white }
-    /// Big colored surfaces (the Today card, icon badges). Graphite in matte mode.
-    static var surface: Color { Appearance.shared.isMatte ? Color(hex: 0x2C2C2E) : lift }
-    static var onSurface: Color { surface.isLight ? .black : .white }
-    /// Runs stay blue so they never look like lifts — unless blue *is* the accent.
+    static var onLift: Color { Color(light: 0xFFFFFF, dark: 0x101113) }
+    /// Runs have a separate calendar color.
     static var run: Color { Appearance.shared.accentID == "blue" ? .cyan : .blue }
     static let warning = Color.orange
-    /// Dark backdrop for the splash and sign-in screens.
+    /// Dark launch background.
     static var backdrop: LinearGradient {
-        LinearGradient(colors: [surface.mix(with: .black, by: Appearance.shared.isMatte ? 0.35 : 0.6), .black],
+        LinearGradient(colors: [Page.fill, Page.bg],
                        startPoint: .top, endPoint: .bottom)
     }
 }
@@ -88,6 +89,27 @@ extension Color {
         return byte(r) << 16 | byte(g) << 8 | byte(b)
     }
 
+    /// WCAG relative luminance. Keep accent text readable against both page and card surfaces.
+    var luminance: Double {
+        let hex = hexValue
+        func channel(_ shift: Int) -> Double {
+            let c = Double((hex >> shift) & 255) / 255
+            return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4)
+        }
+        return 0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0)
+    }
+
+    func contrasting(withDark: Bool) -> Color {
+        let level = luminance
+        if withDark ? level >= 0.34 : level <= 0.14 { return self }
+        var result = self
+        for _ in 0..<10 {
+            result = result.mix(with: withDark ? .white : .black, by: 0.2)
+            if withDark ? result.luminance >= 0.34 : result.luminance <= 0.14 { break }
+        }
+        return result
+    }
+
     /// True when black text reads better on this color than white.
     var isLight: Bool {
         let h = hexValue
@@ -96,8 +118,6 @@ extension Color {
     }
 }
 
-/// Notion-style property icon: a plain gray symbol, no colored tile. `color` is kept so call sites
-/// can still say what the icon is about; only runs keep their tint.
 struct IconBadge: View {
     let systemName: String
     let color: Color
@@ -111,16 +131,18 @@ struct IconBadge: View {
     }
 }
 
-// MARK: - Page (Notion-style)
+// MARK: - Page
 
-/// Notion's palette: flat page, warm gray text, hairline dividers. Light and dark.
 enum Page {
-    static let bg = Color(light: 0xFFFFFF, dark: 0x191919)
-    static let text = Color(light: 0x37352F, dark: 0xD3D3D3)
-    static let secondary = Color(light: 0x787774, dark: 0x9B9A97)
-    static let tertiary = Color(light: 0x9A9A96, dark: 0x757575)
-    static let divider = Color(light: 0xE9E9E7, dark: 0x2F2F2F)
-    static let fill = Color(light: 0xF1F1EF, dark: 0x252525)
+    static let bg = Color(light: 0xFFFFFF, dark: 0x101113)
+    static let text = Color(light: 0x37352F, dark: 0xF5F5F7)
+    static let secondary = Color(light: 0x595A61, dark: 0xC3C4CA)
+    static let tertiary = Color(light: 0x62636A, dark: 0xAAABB3)
+    static let divider = Color(light: 0xE9E9E7, dark: 0x393A40)
+    static let fill = Color(light: 0xF1F1F4, dark: 0x1D1F23)
+    static let raised = Color(light: 0xE5E7EB, dark: 0x2C2F35)
+    static let gutter: CGFloat = 20
+    static let radius: CGFloat = 20
 }
 
 extension Color {
@@ -129,7 +151,6 @@ extension Color {
     }
 }
 
-/// "Label    value" — Notion's property row.
 struct PropertyRow<Value: View>: View {
     let icon: String
     let label: String
@@ -139,12 +160,16 @@ struct PropertyRow<Value: View>: View {
     /// (baseline alignment drifted when a value held a progress bar or a chevron).
     @ScaledMetric(relativeTo: .body) private var line: CGFloat = 22
 
+    @Environment(\.dynamicTypeSize) private var size
     var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            Image(systemName: icon).font(.system(size: 15)).foregroundStyle(Page.secondary)
-                .frame(width: 20, height: line)
-            Text(label).foregroundStyle(Page.secondary).lineLimit(1)
-                .frame(width: 104, height: line, alignment: .leading)
+        let layout = size >= .xxLarge ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(alignment: .top, spacing: 10))
+        layout {
+            HStack(alignment: .top, spacing: 8) {
+                Image(systemName: icon).font(.system(size: 15)).foregroundStyle(Page.secondary)
+                    .frame(width: 20, height: line)
+                Text(label).foregroundStyle(Page.secondary)
+                    .frame(width: size >= .xxLarge ? nil : 110, alignment: .leading)
+            }
             value.foregroundStyle(Page.text)
                 .frame(maxWidth: .infinity, minHeight: line, alignment: .leading)
         }
@@ -153,7 +178,6 @@ struct PropertyRow<Value: View>: View {
     }
 }
 
-/// A page section: heading over a hairline, like a Notion H2.
 struct PageSection<Content: View, Trailing: View>: View {
     let title: String
     @ViewBuilder var trailing: Trailing
@@ -167,7 +191,6 @@ struct PageSection<Content: View, Trailing: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Rectangle().fill(Page.divider).frame(height: 1).padding(.bottom, 8)
             HStack(alignment: .firstTextBaseline) {
                 Text(title).font(.title3.weight(.bold)).foregroundStyle(Page.text)
                 Spacer()
@@ -178,24 +201,51 @@ struct PageSection<Content: View, Trailing: View>: View {
     }
 }
 
-/// Small filter pill.
-struct Chip: View {
+/// Small dashboard metrics use the same grid on Today and History.
+struct Metric: View {
     let title: String
-    let selected: Bool
-    let action: () -> Void
+    let value: String
+    let icon: String
 
     var body: some View {
-        Button(action: action) {
-            Text(title)
-                .font(.subheadline.weight(selected ? .semibold : .regular))
-                .padding(.horizontal, 12).padding(.vertical, 6)
-                .foregroundStyle(selected ? Page.bg : Page.text)
-                .background(selected ? Page.text : Page.fill, in: Capsule())
-                .frame(minHeight: 44)
-                .contentShape(Rectangle())
+        VStack(alignment: .leading, spacing: 8) {
+            Image(systemName: icon).font(.body.weight(.medium)).foregroundStyle(Theme.lift)
+                .frame(height: 20).accessibilityHidden(true)
+            Text(value).font(.title3.bold().monospacedDigit()).foregroundStyle(Page.text)
+                .lineLimit(1).minimumScaleFactor(0.7)
+            Text(title).font(.caption.weight(.medium)).foregroundStyle(Page.secondary)
         }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(selected ? .isSelected : [])
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .ignore).accessibilityLabel(title).accessibilityValue(value)
+    }
+}
+
+struct MetricStrip<Content: View>: View {
+    @Environment(\.dynamicTypeSize) private var size
+    @ViewBuilder var content: Content
+    var body: some View {
+        let layout = size >= .xxLarge ? AnyLayout(VStackLayout(alignment: .leading, spacing: 16)) : AnyLayout(HStackLayout(spacing: 12))
+        layout { content }.padding(16).panel()
+    }
+}
+
+extension View {
+    func panel() -> some View {
+        background(Page.fill, in: RoundedRectangle(cornerRadius: Page.radius, style: .continuous))
+            .overlay { RoundedRectangle(cornerRadius: Page.radius, style: .continuous)
+                .strokeBorder(Page.text.opacity(0.055), lineWidth: 1).allowsHitTesting(false) }
+    }
+
+    func eyebrow() -> some View {
+        font(.caption.weight(.semibold)).tracking(1.1).textCase(.uppercase).foregroundStyle(Page.secondary)
+    }
+
+    func fieldSurface(active: Bool) -> some View {
+        padding(.horizontal, 10).frame(maxWidth: .infinity, minHeight: 44)
+            .background(Page.bg, in: RoundedRectangle(cornerRadius: 12))
+            .overlay { RoundedRectangle(cornerRadius: 12)
+                .strokeBorder(active ? Theme.lift : Page.divider, lineWidth: active ? 1.5 : 1)
+                .allowsHitTesting(false) }
     }
 }
 
@@ -205,16 +255,23 @@ struct PrimaryButton: View {
     let icon: String
     var muted = false
     let action: () -> Void
-
+    @Environment(\.isEnabled) private var enabled
     var body: some View {
         Button(action: action) {
             Label(title, systemImage: icon)
                 .font(.headline)
-                .frame(maxWidth: .infinity).frame(height: 48)
-                .foregroundStyle(muted ? Page.text : Page.bg)
-                .background(muted ? Page.fill : Page.text, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .frame(maxWidth: .infinity, minHeight: 50).padding(.horizontal, 8).padding(.vertical, 2)
+                .foregroundStyle(muted ? Page.text : Theme.onLift)
+                .background(muted ? Page.fill : Theme.lift, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PrimaryPressStyle())
+        .opacity(enabled ? 1 : 0.45)
+    }
+}
+
+private struct PrimaryPressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.opacity(configuration.isPressed ? 0.7 : 1)
     }
 }
 
@@ -229,30 +286,6 @@ extension Font {
     /// Big rounded numbers for loads, reps and timers.
     static func number(_ size: CGFloat, weight: Font.Weight = .semibold) -> Font {
         .system(size: size, weight: weight, design: .rounded).monospacedDigit()
-    }
-}
-
-extension View {
-    /// Puts the screen's big title in the top-left of the nav bar row (beside the trailing buttons)
-    /// instead of a large title underneath, so the top of the screen isn't empty.
-    func topLeftTitle(_ title: String, subtitle: String? = nil) -> some View {
-        navigationTitle(title)                      // still used for the back button
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar(removing: .title)
-            .toolbarBackground(Page.bg, for: .navigationBar)
-            .toolbarBackgroundVisibility(.visible, for: .navigationBar)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(title).font(.system(size: 30, weight: .bold)).lineLimit(1).fixedSize()
-                        if let subtitle {
-                            Text(subtitle).font(.subheadline).foregroundStyle(.secondary).lineLimit(1).fixedSize()
-                        }
-                    }
-                    .accessibilityAddTraits(.isHeader)
-                }
-                .sharedBackgroundVisibility(.hidden)
-            }
     }
 }
 

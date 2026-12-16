@@ -6,6 +6,7 @@ struct SettingsView: View {
     @Environment(Store.self) private var store
     @Environment(RestTimer.self) private var rest
     @Environment(Connections.self) private var connections
+    @State private var disconnecting = false
     @State private var importing = false
     @State private var importFile: URL?
     @State private var importError: String?
@@ -21,15 +22,13 @@ struct SettingsView: View {
                         .textContentType(.givenName)
                 } header: { Text("Your name") } footer: { Text("For the greeting on Today.") }
                 AppearanceSection()
-                connectionsSection
                 Section {
                     Toggle(isOn: Binding(get: { Coach.autoApply }, set: { Coach.autoApply = $0; coachTick += 1 })) {
                         Label { Text("Auto-Set Weights") } icon: { IconBadge(systemName: "scope", color: Theme.lift) }
                     }
                     .id(coachTick)
                 } header: { Text("Coach") } footer: { Text("Fills each workout with the coach's targets.") }
-                NotificationsSection()
-                Section("Rest timer") {
+                Section("Timers") {
                     Stepper(value: Binding(get: { rest.defaultSec }, set: { rest.setDefault($0) }),
                             in: RestTimer.minSec...RestTimer.maxSec, step: 15) {
                         Label { LabeledContent("Default Rest", value: fmtClock(Double(rest.defaultSec))) } icon: { IconBadge(systemName: "timer", color: .orange) }
@@ -38,7 +37,9 @@ struct SettingsView: View {
                         Label { Text("Auto-Start") } icon: { IconBadge(systemName: "play.fill", color: Theme.lift) }
                     }
                 }
+                NotificationsSection()
                 dataSection
+                connectionsSection
                 Section("About") {
                     LabeledContent("Version", value: appVersion)
                     LabeledContent("Lift days", value: "\(store.db.activeDays.count)")
@@ -47,7 +48,7 @@ struct SettingsView: View {
                 }
             }
             .pageBackground()
-            .topLeftTitle("Settings")
+            .navigationTitle("Settings").navigationBarTitleDisplayMode(.large)
         }
     }
 
@@ -71,7 +72,10 @@ struct SettingsView: View {
                     Text("Needs paid account").font(.footnote).foregroundStyle(.secondary)
                 }
             }
-            .swipeActions { if connections.healthConnected { Button("Disconnect", role: .destructive) { connections.disconnectHealth() } } }
+            .swipeActions { if connections.healthConnected { Button("Disconnect", role: .destructive) { disconnecting = true } } }
+            .confirmationDialog("Disconnect Apple Health?", isPresented: $disconnecting, titleVisibility: .visible) {
+                Button("Disconnect", role: .destructive) { connections.disconnectHealth() }
+            }
             if connections.healthConnected {
                 Button { Task { await connections.refresh() } } label: {
                     HStack {
@@ -85,7 +89,7 @@ struct SettingsView: View {
                 Text(error).font(.footnote).foregroundStyle(Theme.warning)
             }
         } header: {
-            Text("Connections")
+            Text("Integrations")
         }
     }
 

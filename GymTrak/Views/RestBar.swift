@@ -4,32 +4,32 @@ import SwiftUI
 struct RestBar: View {
     @Environment(RestTimer.self) private var rest
 
+    @Environment(\.dynamicTypeSize) private var size
+
     var body: some View {
         TimelineView(.periodic(from: .now, by: 0.5)) { ctx in
             let left = rest.remaining(at: ctx.date)
             let over = left < 0
-            HStack(spacing: 12) {
-                Gauge(value: max(0, min(1, left / Double(rest.targetSec)))) { EmptyView() }
-                    .gaugeStyle(.accessoryCircularCapacity)
-                    .tint(over ? Theme.warning : Page.text)
-                    .scaleEffect(0.55)
-                    .frame(width: 32, height: 32)
+            let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 8))
+            layout {
                 VStack(alignment: .leading, spacing: 0) {
                     Text(over ? "+\(fmtClock(-left))" : fmtClock(left))
-                        .font(.number(22)).foregroundStyle(over ? Theme.warning : Page.text)
-                    Text(over ? "Over" : "Rest").font(.caption).foregroundStyle(Page.secondary)
+                        .font(.title3.bold().monospacedDigit()).foregroundStyle(over ? Theme.warning : Page.text)
+                    Text(over ? "Rest over" : "Rest").font(.caption).foregroundStyle(Page.secondary)
                 }
-                Spacer()
-                Button("−15") { rest.add(-15) }.accessibilityLabel("15 seconds less")
-                Button("+15") { rest.add(15) }.accessibilityLabel("15 seconds more")
-                Button("Skip") { rest.stop() }.fontWeight(.semibold)
+                .accessibilityElement(children: .combine)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                HStack(spacing: 8) {
+                    Button { rest.add(-15) } label: { Text("−15s").frame(minWidth: 60, minHeight: 44).background(Page.raised, in: Capsule()) }
+                        .disabled(rest.targetSec <= RestTimer.minSec).accessibilityLabel("15 seconds less")
+                    Button { rest.add(15) } label: { Text("+15s").frame(minWidth: 60, minHeight: 44).background(Page.raised, in: Capsule()) }
+                        .disabled(rest.targetSec >= RestTimer.maxSec).accessibilityLabel("15 seconds more")
+                    Button { rest.stop() } label: { Text("Skip").bold().frame(minWidth: 54, minHeight: 44) }
+                        .accessibilityHint("Ends rest without skipping the set.")
+                }.font(.subheadline).tint(Theme.lift).frame(maxWidth: size.isAccessibilitySize ? .infinity : nil)
             }
-            .buttonStyle(.bordered)
-            .buttonBorderShape(.capsule)
-            .controlSize(.regular)
-            .tint(Page.text)
-            .padding(.horizontal, 20).padding(.vertical, 8)
-            .background(Page.bg)
+            .padding(.horizontal, Page.gutter).padding(.vertical, 10)
+            .background(Page.fill)
             .overlay(alignment: .top) { Rectangle().fill(Page.divider).frame(height: 1) }
             .onChange(of: left < -RestTimer.overtimeSec) { _, stale in if stale { rest.stop() } }
             .sensoryFeedback(.warning, trigger: over)

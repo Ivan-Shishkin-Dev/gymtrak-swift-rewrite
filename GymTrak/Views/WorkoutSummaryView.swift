@@ -12,7 +12,7 @@ struct WorkoutSummaryView: View {
         if let session = db.sessions.first(where: { $0.id == sessionId }) {
             let done = db.sets(of: sessionId).filter(\.isDone)
             let prs = db.prs(sessionId: sessionId)
-            let exercises = db.exercises(of: session.dayId)
+            let exercises = db.sessionExercises(session)
                 .filter { ex in done.contains { $0.exerciseId == ex.id } }
             let title = db.day(session.dayId)?.name ?? session.dayNameSnapshot ?? "Workout"
             let subtitle = [session.durationSec.map { fmtClock($0) }, "\(done.count) sets"]
@@ -21,7 +21,7 @@ struct WorkoutSummaryView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(title).font(.system(size: 34, weight: .bold)).foregroundStyle(Page.text)
+                        Text(title).font(.largeTitle.bold()).foregroundStyle(Page.text)
                         Text(subtitle).font(.subheadline).foregroundStyle(Page.secondary).monospacedDigit()
                     }
 
@@ -51,7 +51,7 @@ struct WorkoutSummaryView: View {
                                 let a = db.liftAdvice(for: ex)
                                 // Same two columns as the day page: name left, target right.
                                 HStack(alignment: .firstTextBaseline, spacing: 12) {
-                                    Text(ex.name).foregroundStyle(Page.text).lineLimit(1).minimumScaleFactor(0.8)
+                                    Text(ex.name).foregroundStyle(Page.text).fixedSize(horizontal: false, vertical: true)
                                     Spacer(minLength: 8)
                                     Text(a.target).fontWeight(.semibold).foregroundStyle(Page.text).monospacedDigit().lineLimit(1)
                                 }

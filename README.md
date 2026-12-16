@@ -12,6 +12,14 @@ A personal lifting and running tracker for iPhone, written in SwiftUI. It's the 
 | **Plan** | Lift days and their exercises (the source of truth for weights), plus the weekly schedule of lifts and runs. |
 | **Settings** | Name, accent color, Apple Health, coach, notifications, rest timer, backup export/import. |
 
+### Editing a workout
+
+Open **Plan**, choose a day and tap an exercise name or **Add exercise**. The form keeps all changes local until **Save**. Use the menu on a set to duplicate or remove it. Drag a handle to change order, or choose **Move up** or **Move down** from the exercise menu.
+
+During a workout, tap a number to type or use the step buttons. **Later** moves the exercise to the end. **All** lets you add, edit and reorder exercises. Undo reverses recent changes while the workout screen is open. Minimize to resume later.
+
+The workout has its own exercise list. Changes stay in this session by default. Select **Save to plan** for individual exercises or enable **Save order to plan on finish**. Finish copies the selected exercises with completed loads and the remaining prescribed sets. Removing an exercise during a workout never deletes it from the plan. Discard cancels pending saves. **Undo Finish** reopens your logged sets and reverses the plan changes.
+
 ### Adherence calendar
 
 A month at a time, Sunday to Saturday. Tap a colored day to open it.

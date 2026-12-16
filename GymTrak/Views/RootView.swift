@@ -11,8 +11,6 @@ final class AppNav {
     var completed: (sessionId: String, label: String)?
     /// "Undo finish" on the summary: reopen the workout once the sheet is gone.
     var reopenAfterSummary = false
-    /// Height of the workout bar above the tabs (0 when hidden). Today leaves this much room so nothing sits under it.
-    var dockHeight: CGFloat = 0
 }
 
 struct RootView: View {
@@ -72,6 +70,11 @@ struct RootView: View {
             WorkoutView().environment(nav).tint(Theme.lift)
         }
         .sheet(isPresented: $showSummary, onDismiss: {
+            if !Store.isDemo, let id = nav.completed?.sessionId,
+               let session = store.db.sessions.first(where: { $0.id == id }), let end = session.finishedAt {
+                let start = Date(timeIntervalSince1970: session.startedAt / 1000)
+                Task { await connections.saveLift(start: start, end: Date(timeIntervalSince1970: end / 1000)) }
+            }
             nav.completed = nil
             if nav.reopenAfterSummary { nav.reopenAfterSummary = false; nav.showWorkout = true }
         }) {
@@ -118,8 +121,6 @@ struct RootView: View {
     @ViewBuilder private var dock: some View {
         if let open = store.db.openLift() {
             ResumeBanner(session: open) { nav.showWorkout = true }
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { nav.dockHeight = $0 }
-                .onDisappear { nav.dockHeight = 0 }
         }
     }
 }

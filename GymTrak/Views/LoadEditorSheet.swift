@@ -151,12 +151,13 @@ extension LoadType {
     /// What the big number in a workout means for this load type.
     func valueLabel(for raw: String) -> String {
         switch self {
-        case .weight, .dumbbell: return "lb"
+        case .weight: return "Weight (lb)"
+        case .dumbbell: return "lb per hand"
         case .machine:
             let p = parseLoad(raw, type: .machine)
             return p.max ? "Max" : p.lb ? "lb" : "Level"
-        case .plates: return "Plates"
-        case .bodyweight: return "Bodyweight"
+        case .plates: return "Plates + extra lb"
+        case .bodyweight: return "Bodyweight ± lb"
         case .free: return "Load"
         }
     }

@@ -3,9 +3,6 @@ import Foundation
 // Every change to the database, as pure mutations on a Snapshot. The Store calls
 // these, then saves and syncs. Keeping them pure makes them easy to test.
 
-/// Open sessions older than this are abandoned, not resumed.
-let resumeWindowMs: EpochMs = 6 * 60 * 60 * 1000
-
 struct StartOptions {
     var deload = false
     var weekNumber: Int? = nil
@@ -31,9 +28,9 @@ extension Snapshot {
         sets.filter { $0.sessionId == sessionId }
     }
 
-    /// The single recent, still-open lift session, if any.
-    func openLift(now: EpochMs = nowMs()) -> Session? {
-        sessions.first { $0.isOpen && !$0.isRun && now - $0.startedAt < resumeWindowMs }
+    /// The most recent still-open lift session, if any.
+    func openLift() -> Session? {
+        sessions.filter { $0.isOpen && !$0.isRun }.max { $0.startedAt < $1.startedAt }
     }
 
     /// Dates that have a finished lift.
@@ -52,16 +49,14 @@ extension Snapshot {
 
     // MARK: Sessions
 
-    /// Start (or resume) a lift session for `day`. Stale or other open sessions are discarded.
+    /// Start (or resume) a lift session for `day`. Replacing a workout requires explicit confirmation.
     @discardableResult
-    mutating func startSession(day: Day, options: StartOptions = .init(), now: EpochMs = nowMs()) -> String {
+    mutating func startSession(day: Day, options: StartOptions = .init(), replacingOpen: Bool = false, now: EpochMs = nowMs()) -> String {
         let scheduled = options.scheduledDate ?? DateKey.key(Date(timeIntervalSince1970: now / 1000))
-        let open = sessions.filter(\.isOpen)
-        let resumable = open.first {
-            $0.dayId == day.id && $0.slotDate == scheduled && now - $0.startedAt < resumeWindowMs
+        if let open = openLift() {
+            if !replacingOpen || (open.dayId == day.id && open.slotDate == scheduled) { return open.id }
+            discardSession(open.id)
         }
-        for s in open where s.id != resumable?.id { discardSession(s.id) }
-        if let resumable { return resumable.id }
 
         let sessionId = newID()
         let advice = options.coach
@@ -77,12 +72,20 @@ extension Snapshot {
             id: sessionId, dayId: day.id, date: DateKey.key(Date(timeIntervalSince1970: now / 1000)),
             scheduledDate: options.scheduledDate, dayNameSnapshot: day.name, focusSnapshot: day.focus,
             startedAt: now, finishedAt: nil, durationSec: nil, updatedAt: now, type: .lift,
-            weekNumber: options.weekNumber, deload: options.deload ? true : nil))
+            weekNumber: options.weekNumber, deload: options.deload ? true : nil, routine: exercises(of: day.id)))
         for ex in exercises(of: day.id) {
             if let a = advice[ex.id] { applyCoach(sessionId: sessionId, ex: ex, advice: a, now: now) }
         }
         for ex in exercises(of: day.id) where ex.warmup == true {
-            warmups = (warmups ?? []) + newSets(for: ex, rows: ex.warmupPlan, sessionId: sessionId, now: now)
+            var rows = ex.warmupPlan
+            let finished = Set(sessions.filter { !$0.isDeleted && ($0.finishedAt ?? 0) > ex.updatedAt }.map(\.id))
+            let used = (warmups ?? []).filter { $0.exerciseId == ex.id && $0.isDone && finished.contains($0.sessionId) }
+            for index in rows.indices {
+                if let last = used.filter({ $0.setIndex == index }).max(by: { $0.updatedAt < $1.updatedAt }) {
+                    rows[index] = SetRow(weight: last.weight, reps: last.reps)
+                }
+            }
+            warmups = (warmups ?? []) + newSets(for: ex, rows: rows, sessionId: sessionId, now: now)
         }
         return sessionId
     }
@@ -147,13 +150,14 @@ extension Snapshot {
     mutating func addSetToSession(_ sessionId: String, exerciseId: String, now: EpochMs = nowMs()) {
         let last = sets.filter { $0.sessionId == sessionId && $0.exerciseId == exerciseId }
             .max { $0.setIndex < $1.setIndex }
-        let w = last?.weight ?? ""
-        let r = last?.reps ?? "× 6"
+        guard let last, sessions.contains(where: { $0.id == sessionId && $0.isOpen }) else { return }
+        let w = last.weight
+        let r = last.reps
         sets.append(WorkoutSet(id: newID(), sessionId: sessionId, exerciseId: exerciseId,
-                               exerciseName: last?.exerciseName ?? "", setIndex: (last?.setIndex ?? -1) + 1,
+                               exerciseName: last.exerciseName, setIndex: last.setIndex + 1,
                                weight: w, reps: r, targetWeight: w, targetReps: r,
-                               weightNum: last.flatMap { numericLoad($0.weight) },
-                               repsNum: last.flatMap { numericReps($0.reps) },
+                               weightNum: numericLoad(w),
+                               repsNum: numericReps(r),
                                completedAt: nil, updatedAt: now))
     }
 
@@ -161,27 +165,82 @@ extension Snapshot {
     mutating func removeSet(_ id: String) {
         guard let set = sets.first(where: { $0.id == id }) else { return }
         let siblings = sets.filter { $0.sessionId == set.sessionId && $0.exerciseId == set.exerciseId }
-        guard siblings.count > 1 else { return }
+        guard !set.isDone, siblings.count > 1, sessions.contains(where: { $0.id == set.sessionId && $0.isOpen }) else { return }
         sets.removeAll { $0.id == id }
+        for i in sets.indices where sets[i].sessionId == set.sessionId && sets[i].exerciseId == set.exerciseId && sets[i].setIndex > set.setIndex {
+            sets[i].setIndex -= 1
+            sets[i].updatedAt = nowMs()
+        }
     }
 
-    /// Add a new exercise to the day mid-workout and seed its sets in this session.
+    /// Replace the session copy only. Existing set identities, targets and completion survive edits.
     @discardableResult
-    mutating func addExerciseToSession(_ sessionId: String, dayId: Int, now: EpochMs = nowMs()) -> String {
-        let id = addExercise(dayId: dayId, now: now)
-        if let ex = exercises.first(where: { $0.id == id }) {
-            sets += newSets(for: ex, rows: ex.rows, sessionId: sessionId, now: now)
+    mutating func saveSessionExercise(_ draft: Exercise, in id: String, saveToPlan: Bool,
+                                      now: EpochMs = nowMs()) -> Bool {
+        guard let i = sessions.firstIndex(where: { $0.id == id && $0.isOpen && $0.dayId == draft.dayId }),
+              !draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+        var list = sessionExercises(sessions[i])
+        var ex = draft
+        ex.updatedAt = now
+        if let j = list.firstIndex(where: { $0.id == ex.id }) {
+            let old = list[j]
+            list[j] = ex
+            for k in sets.indices where sets[k].sessionId == id && sets[k].exerciseId == ex.id {
+                sets[k].exerciseName = ex.name
+            }
+            if old.warmup != ex.warmup {
+                if ex.warmup != true { skipWarmups(id, exerciseId: ex.id) }
+                else { seedWarmups(ex, sessionId: id, now: now) }
+            }
+        } else {
+            list.append(ex)
+            sets += newSets(for: ex, rows: ex.rows, sessionId: id, now: now)
+            seedWarmups(ex, sessionId: id, now: now)
         }
-        return id
+        sessions[i].routine = list
+        sessions[i].deferred = nil
+        queuePlanSave(id, exerciseId: ex.id, enabled: saveToPlan, now: now)
+        return true
+    }
+
+    private mutating func seedWarmups(_ ex: Exercise, sessionId: String, now: EpochMs) {
+        guard ex.warmup == true else { return }
+        let existing = warmups(of: sessionId).filter { $0.exerciseId == ex.id }.map(\.setIndex)
+        let added = newSets(for: ex, rows: ex.warmupPlan, sessionId: sessionId, now: now)
+            .filter { !existing.contains($0.setIndex) }
+        warmups = (warmups ?? []) + added
+    }
+
+    mutating func queuePlanSave(_ id: String, exerciseId: String, enabled: Bool, now: EpochMs = nowMs()) {
+        guard let i = sessions.firstIndex(where: { $0.id == id && $0.isOpen }) else { return }
+        var selected = (sessions[i].saveExerciseIDs ?? []).filter { $0 != exerciseId }
+        if enabled { selected.append(exerciseId) }
+        sessions[i].saveExerciseIDs = selected
+        sessions[i].updatedAt = now
     }
 
     mutating func removeExerciseFromSession(_ sessionId: String, exerciseId: String) {
+        guard let i = sessions.firstIndex(where: { $0.id == sessionId && $0.isOpen }),
+              !(sets(of: sessionId) + warmups(of: sessionId)).contains(where: { $0.exerciseId == exerciseId && $0.isDone }) else { return }
+        let remaining = sessionExercises(sessions[i]).filter { $0.id != exerciseId }
+        sessions[i].routine = remaining
+        sessions[i].deferred = nil
+        queuePlanSave(sessionId, exerciseId: exerciseId, enabled: false)
         sets.removeAll { $0.sessionId == sessionId && $0.exerciseId == exerciseId }
         warmups?.removeAll { $0.sessionId == sessionId && $0.exerciseId == exerciseId }
-        exercises.removeAll { $0.id == exerciseId }
+    }
+
+    mutating func reorderSession(_ id: String, ids: [String], now: EpochMs = nowMs()) {
+        guard let i = sessions.firstIndex(where: { $0.id == id && $0.isOpen }) else { return }
+        let list = sessionExercises(sessions[i])
+        guard ids.count == list.count, Set(ids) == Set(list.map(\.id)) else { return }
+        sessions[i].routine = ids.compactMap { key in list.first { $0.id == key } }
+        sessions[i].deferred = nil
+        sessions[i].updatedAt = now
     }
 
     mutating func discardSession(_ id: String) {
+        guard sessions.contains(where: { $0.id == id && $0.isOpen }) else { return }
         sets.removeAll { $0.sessionId == id }
         warmups?.removeAll { $0.sessionId == id }
         sessions.removeAll { $0.id == id }
@@ -201,47 +260,68 @@ extension Snapshot {
         sessions[i].updatedAt = now
     }
 
-    /// The day's exercises in the order this workout runs them: the Plan's order, with deferred ones last.
+    /// For old backups, recover removed exercises from their logged sets.
     func sessionExercises(_ session: Session) -> [Exercise] {
-        let all = exercises(of: session.dayId)
+        var all = session.routine ?? []
+        if session.routine == nil {
+            let logged = sets(of: session.id)
+            let ids = Set(logged.map(\.exerciseId))
+            all = exercises(of: session.dayId).filter { ids.contains($0.id) }
+            for st in logged where !all.contains(where: { $0.id == st.exerciseId }) {
+                all.append(Exercise(id: st.exerciseId, dayId: session.dayId, order: all.count + 1,
+                                    name: st.exerciseName, sets: 1, weight: st.weight, reps: st.reps, updatedAt: st.updatedAt))
+            }
+        }
         guard let later = session.deferred, !later.isEmpty else { return all }
         return all.filter { !later.contains($0.id) }
             + later.compactMap { id in all.first { $0.id == id } }
     }
 
-    /// Finish a session and carry each exercise's sets back to the Plan as its new loads.
-    /// Done sets carry what you did; unticked sets keep their start-of-session target.
-    mutating func finishSession(_ id: String, now: EpochMs = nowMs()) {
-        guard let si = sessions.firstIndex(where: { $0.id == id }) else { return }
-        let session = sessions[si]
-        let byExercise = Dictionary(grouping: sets(of: id), by: \.exerciseId)
-        for (exerciseId, exSets) in byExercise {
-            guard let ei = exercises.firstIndex(where: { $0.id == exerciseId }) else { continue }
-            // Unticked sets keep the plan's old row: a coach target that was never lifted must not
-            // become the new baseline, or the coach would push from it next time.
-            let prev = exercises[ei].rows
-            let rows = exSets.sorted { $0.setIndex < $1.setIndex }.enumerated().map { i, s in
-                if s.isDone { return SetRow(weight: s.weight, reps: s.reps) }
-                if i < prev.count { return prev[i] }
-                return SetRow(weight: s.targetWeight ?? s.weight, reps: s.targetReps ?? s.reps)
-            }
-            guard !rows.isEmpty else { continue }
-            // A deload runs a set short: keep the plan's trailing set(s) so the template doesn't shrink.
-            let merged = (session.deload ?? false) && prev.count > rows.count ? rows + prev.dropFirst(rows.count) : rows
-            exercises[ei].setRows = merged
-            exercises[ei].sets = merged.count
-            exercises[ei].weight = merged[0].weight
-            exercises[ei].reps = merged[0].reps
-            exercises[ei].updatedAt = now
+    /// Editing a template while a session is minimized should not silently overwrite it on finish.
+    func conflictingPlanEdits(_ session: Session) -> Bool {
+        let requested = session.saveExerciseIDs ?? []
+        return exercises(of: session.dayId).contains {
+            $0.updatedAt > session.startedAt && (requested.contains($0.id) || session.saveOrder == true)
         }
-        // Warm-ups done carry back too, so next time starts from what you used.
-        for (exerciseId, wu) in Dictionary(grouping: warmups(of: id), by: \.exerciseId) {
-            guard let ei = exercises.firstIndex(where: { $0.id == exerciseId }), wu.contains(where: \.isDone) else { continue }
-            let prev = exercises[ei].warmupPlan
-            exercises[ei].warmupRows = wu.sorted { $0.setIndex < $1.setIndex }.enumerated().map { i, s in
-                s.isDone || i >= prev.count ? SetRow(weight: s.weight, reps: s.reps) : prev[i]
+    }
+
+    /// Only explicitly selected exercises are copied. Removing an exercise never deletes its template.
+    mutating func finishSession(_ id: String, allowOverwrite: Bool = false, now: EpochMs = nowMs()) {
+        guard let si = sessions.firstIndex(where: { $0.id == id && $0.isOpen }) else { return }
+        let session = sessions[si]
+        let list = sessionExercises(session)
+        let before = exercises.filter { $0.dayId == session.dayId }
+        if day(session.dayId) != nil && (allowOverwrite || !conflictingPlanEdits(session)) {
+            for var ex in list where session.saveExerciseIDs?.contains(ex.id) == true {
+                let working = sets(of: id).filter { $0.exerciseId == ex.id }.sorted { $0.setIndex < $1.setIndex }
+                var rows = working.map { st in
+                    if !st.isDone, ex.rows.indices.contains(st.setIndex) { return ex.rows[st.setIndex] }
+                    return SetRow(weight: st.weight, reps: st.reps)
+                }
+                if session.deload == true, ex.rows.count >= 3 { rows.append(contentsOf: ex.rows.suffix(1)) }
+                guard let first = rows.first else { continue }
+                ex.setRows = rows
+                ex.sets = rows.count
+                ex.weight = first.weight
+                ex.reps = first.reps
+                var warm = ex.warmupPlan
+                for st in warmups(of: id) where st.exerciseId == ex.id && st.isDone && warm.indices.contains(st.setIndex) {
+                    warm[st.setIndex] = SetRow(weight: st.weight, reps: st.reps)
+                    ex.warmupRows = warm
+                }
+                savePlanExercise(ex, now: now)
             }
-            exercises[ei].updatedAt = now
+            if session.saveOrder == true {
+                let present = exercises(of: session.dayId).map(\.id)
+                var ordered = list.map(\.id).filter { present.contains($0) }.makeIterator()
+                let ids = present.map { key in list.contains { $0.id == key } ? (ordered.next() ?? key) : key }
+                reorderPlan(session.dayId, ids: ids, now: now)
+            }
+        }
+        let after = exercises.filter { $0.dayId == session.dayId }
+        if before != after {
+            sessions[si].planChange = .init(before: before.filter { !after.contains($0) },
+                                            after: after.filter { !before.contains($0) })
         }
         sessions[si].finishedAt = now
         sessions[si].durationSec = ((now - session.startedAt) / 1000).rounded()
@@ -251,6 +331,15 @@ extension Snapshot {
     /// Undo a finish (the post-finish "Undo" action).
     mutating func reopenSession(_ id: String, now: EpochMs = nowMs()) {
         guard let i = sessions.firstIndex(where: { $0.id == id }), !sessions[i].isDeleted else { return }
+        // Never roll back a newer manual edit when reopening a saved session.
+        if let change = sessions[i].planChange {
+            for saved in change.after where exercises.first(where: { $0.id == saved.id }) == saved {
+                if let original = change.before.first(where: { $0.id == saved.id }) {
+                    if let j = exercises.firstIndex(where: { $0.id == saved.id }) { exercises[j] = original }
+                } else { exercises.removeAll { $0.id == saved.id } }
+            }
+            sessions[i].planChange = nil
+        }
         sessions[i].finishedAt = nil
         sessions[i].durationSec = nil
         sessions[i].updatedAt = now
@@ -273,7 +362,7 @@ extension Snapshot {
 
     @discardableResult
     mutating func addDay(now: EpochMs = nowMs()) -> Int {
-        let id = (days.map(\.id).max() ?? 0) + 1
+        let id = max(days.map(\.id).max() ?? 0, sessions.map(\.dayId).max() ?? 0) + 1
         let order = (days.map(\.rank).max() ?? 0) + 1
         days.append(Day(id: id, order: order, name: "New day", focus: "", updatedAt: now))
         return id
@@ -296,9 +385,39 @@ extension Snapshot {
     mutating func deleteDay(_ id: Int) {
         exercises.removeAll { $0.dayId == id }
         days.removeAll { $0.id == id }
+        programWeeks = programWeeks?.map { week in
+            var copy = week
+            for index in copy.slots.indices where copy.slots[index].liftDayId == id {
+                copy.slots[index].liftDayId = nil
+                copy.updatedAt = nowMs()
+            }
+            return copy
+        }
     }
 
     // MARK: Exercises
+
+    mutating func savePlanExercise(_ draft: Exercise, now: EpochMs = nowMs()) {
+        guard day(draft.dayId) != nil, !draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        var ex = draft
+        ex.updatedAt = now
+        if let i = exercises.firstIndex(where: { $0.id == ex.id }) {
+            ex.order = exercises[i].order
+            exercises[i] = ex
+        } else {
+            ex.order = (exercises(of: ex.dayId).map(\.order).max() ?? 0) + 1
+            exercises.append(ex)
+        }
+    }
+
+    mutating func reorderPlan(_ dayId: Int, ids: [String], now: EpochMs = nowMs()) {
+        let list = exercises(of: dayId)
+        guard ids.count == list.count, Set(ids) == Set(list.map(\.id)) else { return }
+        for (index, key) in ids.enumerated() {
+            updateExercise(key, now: now) { $0.order = index + 1 }
+        }
+    }
+
 
     mutating func updateExercise(_ id: String, now: EpochMs = nowMs(), _ change: (inout Exercise) -> Void) {
         guard let i = exercises.firstIndex(where: { $0.id == id }) else { return }
@@ -315,15 +434,6 @@ extension Snapshot {
             $0.weight = rows[0].weight
             $0.reps = rows[0].reps
         }
-    }
-
-    @discardableResult
-    mutating func addExercise(dayId: Int, name: String = "New exercise", now: EpochMs = nowMs()) -> String {
-        let order = (exercises.filter { $0.dayId == dayId }.map(\.order).max() ?? 0) + 1
-        let id = newID()
-        exercises.append(Exercise(id: id, dayId: dayId, order: order, name: name, sets: 2, weight: "",
-                                  reps: "× 6", loadType: .weight, updatedAt: now))
-        return id
     }
 
     mutating func deleteExercise(_ id: String) {

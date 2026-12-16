@@ -1,292 +1,503 @@
 import SwiftUI
 
-/// The Plan: lift days and their exercises (the source of truth for loads), plus the schedule.
 struct PlanView: View {
+    @Environment(\.dynamicTypeSize) private var size
     @Environment(Store.self) private var store
-    @Environment(AppNav.self) private var nav
-    @State private var confirmDelete: Day?
+    @State private var path: [Int] = []
+    @State private var removing: Day?
+    @State private var adding = false
+    @State private var name = ""
 
     var body: some View {
         let db = store.db
-        NavigationStack {
+        NavigationStack(path: $path) {
             List {
                 Section {
                     ForEach(db.activeDays) { day in
-                        NavigationLink(value: day.id) { dayRow(day) }
-                            .swipeActions {
-                                Button("Delete", role: .destructive) { confirmDelete = day }
+                        NavigationLink(value: day.id) { card(day) }
+                            .listRowBackground(Page.fill)
+                            .swipeActions(allowsFullSwipe: false) {
+                                Button("Delete", role: .destructive) { removing = day }
+                                    .disabled(db.openLift()?.dayId == day.id)
                                 Button("Archive") { store.mutate { $0.archiveDay(day.id, true) } }.tint(Theme.warning)
                             }
                     }
                     .onMove { from, to in
-                        guard let i = from.first else { return }
-                        let id = db.activeDays[i].id
-                        let steps = to > i ? to - i - 1 : to - i
+                        var days = db.activeDays
+                        days.move(fromOffsets: from, toOffset: to)
                         store.mutate { snap in
-                            for _ in 0..<abs(steps) { snap.moveDay(id, steps > 0 ? 1 : -1) }
+                            for (index, day) in (days + db.sortedDays.filter(\.isArchived)).enumerated() {
+                                if let i = snap.days.firstIndex(where: { $0.id == day.id }) {
+                                    snap.days[i].order = index + 1
+                                    snap.days[i].updatedAt = nowMs()
+                                }
+                            }
                         }
                     }
-                    Button { store.mutate { $0.addDay() } } label: { Label("Add day", systemImage: "plus") }
-                } header: { Text("Lift days") }
-
+                } header: { Text("Lift days").eyebrow() }
+                .listRowSeparator(.hidden)
+                Button("Add day", systemImage: "plus") { name = ""; adding = true }
+                    .frame(minHeight: 44)
                 Section {
                     NavigationLink { ScheduleView() } label: {
                         Label {
-                            VStack(alignment: .leading, spacing: 2) {
+                            VStack(alignment: .leading, spacing: 4) {
                                 Text("Schedule")
-                                Text(scheduleSummary(db.scheduleTemplate)).font(.caption).foregroundStyle(.secondary)
+                                if let slots = db.scheduleTemplate?.slots {
+                                    Text("\(slots.filter { $0.liftDayId != nil }.count) lifts · \(slots.filter { $0.run != nil }.count) runs")
+                                        .font(.subheadline).foregroundStyle(Page.secondary)
+                                }
                             }
-                        } icon: { IconBadge(systemName: "calendar", color: Theme.run) }
+                        } icon: { Image(systemName: "calendar") }
                     }
                 }
-
                 let archived = db.sortedDays.filter(\.isArchived)
                 if !archived.isEmpty {
                     Section("Archived") {
                         ForEach(archived) { day in
                             HStack {
-                                Text(day.name).foregroundStyle(.secondary)
+                                Text(day.name)
                                 Spacer()
-                                Button("Restore") { store.mutate { $0.archiveDay(day.id, false) } }.buttonStyle(.borderless)
+                                Button("Restore") { store.mutate { $0.archiveDay(day.id, false) } }
                             }
                         }
                     }
                 }
             }
-            .topLeftTitle("Plan")
-            .pageBackground()
+            .listRowSpacing(10)
+            .listSectionSpacing(16)
+            .navigationTitle("Plan").navigationBarTitleDisplayMode(.large).pageBackground()
             .navigationDestination(for: Int.self) { DayDetailView(dayId: $0) }
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) { EditButton() }
+            .toolbar { ToolbarItem(placement: .topBarTrailing) { EditButton() } }
+            .alert("Add day", isPresented: $adding) {
+                TextField("Day name", text: $name)
+                Button("Cancel", role: .cancel) {}
+                Button("Save") {
+                    let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !title.isEmpty else { return }
+                    if let id = store.mutate({ snap in
+                        let id = snap.addDay()
+                        snap.updateDay(id, name: title)
+                        return id
+                    }) { path.append(id) }
+                }.disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
-            .confirmationDialog("Delete \(confirmDelete?.name ?? "day")?", isPresented: Binding(
-                get: { confirmDelete != nil }, set: { if !$0 { confirmDelete = nil } }), titleVisibility: .visible) {
-                Button("Delete Day", role: .destructive) {
-                    if let d = confirmDelete { store.mutate { $0.deleteDay(d.id) } }
+            .confirmationDialog("Delete \(removing?.name ?? "day")?", isPresented: .presenting($removing),
+                                titleVisibility: .visible, presenting: removing) { day in
+                Button("Delete day", role: .destructive) { store.mutate { $0.deleteDay(day.id) } }
+            } message: { _ in Text("Removes it from your plan and schedule. Past workouts stay in History.") }
+        }
+    }
+
+    private func card(_ day: Day) -> some View {
+        let exercises = store.db.exercises(of: day.id)
+        let days = store.db.scheduleTemplate?.slots.filter { $0.liftDayId == day.id }.map { $0.dow.short } ?? []
+        let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout(spacing: 16))
+        return layout {
+            if days.count == 1 {
+                Text(days[0].uppercased()).font(.caption.bold()).tracking(0.6)
+                    .foregroundStyle(Theme.lift)
+                    .frame(minWidth: 50, minHeight: 50)
+                    .background(Theme.lift.opacity(0.11), in: RoundedRectangle(cornerRadius: 15))
+            }
+            VStack(alignment: .leading, spacing: 5) {
+                if days.count != 1 {
+                    Text(days.isEmpty ? "Unscheduled" : days.joined(separator: " · ")).eyebrow()
                 }
-            } message: { Text("Past workouts are kept.") }
-        }
-    }
-
-    private func dayRow(_ day: Day) -> some View {
-        let count = store.db.exercises(of: day.id).count
-        let dows = store.db.weeks.first.map { w in w.slots.filter { $0.liftDayId == day.id }.map { $0.dow.short } } ?? []
-        return HStack(spacing: 14) {
-          IconBadge(systemName: "dumbbell.fill", color: Theme.lift, size: 36)
-          VStack(alignment: .leading, spacing: 6) {
-            Text(day.name).font(.headline)
-            HStack(spacing: 6) {
-              ForEach(dows, id: \.self) { Tag(text: $0) }
-              Text(count == 1 ? "1 exercise" : "\(count) exercises")
-                .font(.subheadline).foregroundStyle(.secondary)
-                .padding(.leading, dows.isEmpty ? 0 : 4)
+                Text(day.name).font(.title3.bold())
+                Text("\(exercises.count) \(exercises.count == 1 ? "exercise" : "exercises")  ·  \(exercises.reduce(0) { $0 + $1.rows.count }) sets")
+                    .font(.subheadline).foregroundStyle(Page.secondary)
             }
-          }
         }
-        .padding(.vertical, 4)
-    }
-
-    private func scheduleSummary(_ week: ProgramWeek?) -> String {
-        guard let week else { return "Not set" }
-        let lifts = week.slots.filter { $0.liftDayId != nil }.count
-        let runs = week.slots.filter { $0.run != nil }.count
-        return "\(lifts) lifts, \(runs) runs a week"
+        .padding(.vertical, 10)
+        .accessibilityElement(children: .combine)
     }
 }
 
-// MARK: - Day detail
+extension Binding where Value == Bool {
+    static func presenting<T: Sendable>(_ item: Binding<T?>) -> Binding<Bool> {
+        Binding(get: { item.wrappedValue != nil }, set: { if !$0 { item.wrappedValue = nil } })
+    }
+}
 
 struct DayDetailView: View {
     let dayId: Int
     @Environment(Store.self) private var store
-    @State private var name = ""
-    @State private var historyTarget: Exercise?
+    @State private var editing: Exercise?
+    @State private var history: Exercise?
+    @State private var removing: Exercise?
+    @State private var undo: [Exercise]?
+    @State private var expected: [Exercise]?
+    @State private var renaming = false
+    @State private var title = ""
 
     var body: some View {
-        let db = store.db
-        if let day = db.day(dayId) {
-            let exercises = db.exercises(of: dayId)
-            List {
-                Section("Day") {
-                    TextField("Name", text: $name).onSubmit(saveDay)
-                }
-                Section("Exercises") {
-                    ForEach(exercises) { ex in
-                        HStack {
-                            NavigationLink { ExerciseEditorView(exerciseId: ex.id) } label: {
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(ex.name)
-                                    Text(exerciseSummary(ex.rows)).font(.subheadline).foregroundStyle(.secondary)
-                                }
+        let items = store.db.exercises(of: dayId)
+        let name = store.db.day(dayId)?.name ?? "Lift day"
+        List {
+            Section {
+                ForEach(Array(items.enumerated()), id: \.element.id) { index, ex in
+                    HStack(spacing: 10) {
+                        Text(String(format: "%02d", index + 1))
+                            .font(.subheadline.weight(.semibold).monospacedDigit())
+                            .foregroundStyle(Theme.lift).accessibilityHidden(true)
+                        Button {
+                            editing = ex
+                        } label: {
+                            VStack(alignment: .leading, spacing: 5) {
+                                Text(ex.name).font(.headline).foregroundStyle(Page.text)
+                                Text(exerciseSummary(ex.rows)).font(.subheadline).foregroundStyle(Page.secondary)
                             }
-                            Button { historyTarget = ex } label: {
-                                Image(systemName: "chart.line.uptrend.xyaxis")
-                            }
-                            .buttonStyle(.borderless)
-                            .foregroundStyle(Theme.lift)
-                            .accessibilityLabel("History")
+                            .frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
+                            .contentShape(Rectangle())
                         }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Edit \(ex.name), \(index + 1) of \(items.count), \(exerciseSummary(ex.rows))")
+                        Menu {
+                            Button("History", systemImage: "chart.line.uptrend.xyaxis") { history = ex }
+                            moveButtons(index: index, count: items.count) { move(IndexSet(integer: index), $0) }
+                            Button("Delete exercise", systemImage: "trash", role: .destructive) { removing = ex }
+                        } label: {
+                            Image(systemName: "ellipsis").foregroundStyle(Page.secondary).frame(width: 44, height: 44)
+                        }
+                        .buttonStyle(.borderless).accessibilityLabel("\(ex.name) options")
                     }
-                    .onDelete { idx in
-                        let ids = idx.map { exercises[$0].id }
-                        store.mutate { snap in ids.forEach { snap.deleteExercise($0) } }
-                    }
-                    .onMove { from, to in
-                        guard let i = from.first else { return }
-                        let id = exercises[i].id
-                        let steps = to > i ? to - i - 1 : to - i
-                        store.mutate { snap in for _ in 0..<abs(steps) { snap.moveExercise(id, steps > 0 ? 1 : -1) } }
-                    }
-                    Button { store.mutate { $0.addExercise(dayId: dayId) } } label: { Label("Add exercise", systemImage: "plus") }
+                    .padding(.vertical, 4).listRowBackground(Page.fill)
                 }
+                .onMove(perform: move)
+            } header: {
+                Text("\(items.count) \(items.count == 1 ? "exercise" : "exercises")  ·  \(items.reduce(0) { $0 + $1.rows.count }) sets").eyebrow()
+            } footer: {
+                if items.isEmpty { Text("Add your first exercise below.") }
             }
-            .navigationTitle(day.name)
-            .pageBackground()
-            .toolbar { EditButton() }
-            .onAppear { name = day.name }
-            .onDisappear(perform: saveDay)
-            .sheet(item: $historyTarget) { ex in
-                NavigationStack { ExerciseHistoryView(ex: ex) }
-                    .presentationDetents([.medium, .large])
-            }
-        } else {
-            ContentUnavailableView("Day not found", systemImage: "questionmark")
         }
+        .environment(\.editMode, .constant(.active))
+        .pageBackground()
+        .navigationTitle(name).navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            Button("Rename day", systemImage: "pencil") { title = name; renaming = true }
+        }
+        .safeAreaInset(edge: .bottom) {
+            VStack(spacing: 6) {
+                if let undo, expected == items {
+                    Button("Undo last change", systemImage: "arrow.uturn.backward") {
+                        store.mutate { db in
+                            db.exercises.removeAll { $0.dayId == dayId }
+                            db.exercises += undo
+                        }
+                        self.undo = nil
+                    }.frame(minHeight: 44)
+                }
+                PrimaryButton(title: "Add exercise", icon: "plus") { editing = .draft(dayId) }
+            }.padding(.horizontal, 20).padding(.vertical, 10).background(Page.bg)
+        }
+        .alert("Rename day", isPresented: $renaming) {
+            TextField("Day name", text: $title)
+            Button("Cancel", role: .cancel) {}
+            Button("Save") {
+                let text = title.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !text.isEmpty { store.mutate { $0.updateDay(dayId, name: text) } }
+            }.disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
+        .sheet(item: $editing) { ex in
+            ExerciseEditorView(ex, isNew: !items.contains { $0.id == ex.id }) { saved, _ in
+                undo = items
+                store.mutate { $0.savePlanExercise(saved) }
+                expected = store.db.exercises(of: dayId)
+            }
+        }
+        .sheet(item: $history) { ex in NavigationStack { ExerciseHistoryView(ex: ex) } }
+        .confirmationDialog("Delete \(removing?.name ?? "exercise")?", isPresented: .presenting($removing),
+                            titleVisibility: .visible, presenting: removing) { ex in
+            Button("Delete exercise", role: .destructive) {
+                undo = items
+                store.mutate { $0.deleteExercise(ex.id) }
+                expected = store.db.exercises(of: dayId)
+            }
+        } message: { _ in Text("Past workouts stay in History.") }
     }
 
-    private func saveDay() {
-        guard let day = store.db.day(dayId) else { return }
-        let n = name.trimmingCharacters(in: .whitespaces)
-        if !n.isEmpty && n != day.name {
-            store.mutate { $0.updateDay(dayId, name: n) }
-        }
+    private func move(_ from: IndexSet, _ to: Int) {
+        let items = store.db.exercises(of: dayId)
+        var ids = items.map(\.id)
+        ids.move(fromOffsets: from, toOffset: to)
+        guard ids != items.map(\.id) else { return }
+        undo = items
+        store.mutate { $0.reorderPlan(dayId, ids: ids) }
+        expected = store.db.exercises(of: dayId)
     }
 }
 
-// MARK: - Exercise editor
+@MainActor @ViewBuilder
+func moveButtons(index: Int, count: Int, move: @escaping (Int) -> Void) -> some View {
+    Button("Move up", systemImage: "arrow.up") { move(index - 1) }.disabled(index == 0)
+    Button("Move down", systemImage: "arrow.down") { move(index + 2) }.disabled(index + 1 >= count)
+}
 
+extension Exercise {
+    static func draft(_ dayId: Int) -> Exercise {
+        Exercise(id: newID(), dayId: dayId, order: 0, name: "", sets: 2, weight: "", reps: "× 8",
+                 loadType: .weight, updatedAt: 0)
+    }
+}
+
+/// All inputs stay local until Save, including changes to type, order and set count.
 struct ExerciseEditorView: View {
-    let exerciseId: String
-    /// False when opened from a live workout, where the sets are edited in place.
-    var showsSets = true
-    @Environment(Store.self) private var store
     @Environment(\.dismiss) private var dismiss
-    @State private var name = ""
-    @State private var note = ""
-    @State private var loadEdit: Int?
-    @State private var repsEdit: Int?
+    @Environment(RestTimer.self) private var rest
+    @Environment(\.dynamicTypeSize) private var size
+    @State private var exercise: Exercise
+    @State private var rows: [DraftRow]
+    @State private var saveToPlan: Bool
+    @State private var details = false
+    @State private var removed: (index: Int, row: DraftRow)?
+    @FocusState private var focus: String?
+    let isNew: Bool
+    let live: Bool
+    let save: (Exercise, Bool) -> Void
+
+    init(_ ex: Exercise, isNew: Bool, live: Bool = false, saveToPlan: Bool = false,
+         save: @escaping (Exercise, Bool) -> Void) {
+        var draft = ex
+        draft.loadType = ex.effectiveLoadType
+        _exercise = State(initialValue: draft)
+        _rows = State(initialValue: ex.rows.map { DraftRow($0, type: ex.effectiveLoadType) })
+        _saveToPlan = State(initialValue: saveToPlan)
+        self.isNew = isNew
+        self.live = live
+        self.save = save
+    }
+
+    private var type: LoadType { exercise.effectiveLoadType }
+    private var showRows: Bool { isNew || !live }
+    private var title: String { exercise.name.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var valid: Bool { !title.isEmpty && (!showRows || rows.allSatisfy { $0.result(type) != nil }) }
 
     var body: some View {
-        if let ex = store.db.exercises.first(where: { $0.id == exerciseId }) {
-            let rows = ex.rows
+        NavigationStack {
             Form {
-                Section("Name") {
-                    TextField("Name", text: $name)
-                        .onSubmit { commitName() }
-                }
                 Section {
-                    TextField("Seat, pin, grip", text: $note, axis: .vertical)
-                        .lineLimit(1...4)
-                } header: { Text("Note") } footer: { Text("Shows under the name during a workout.") }
-                Section {
-                    Picker("Weight type", selection: Binding(get: { ex.effectiveLoadType }, set: { t in
-                        store.mutate { $0.updateExercise(exerciseId) { $0.loadType = t } }
-                    })) {
+                    TextField("Exercise name", text: $exercise.name, axis: .vertical)
+                        .font(.title3.weight(.semibold)).lineLimit(1...4).focused($focus, equals: "name")
+                        .accessibilityLabel("Exercise name").frame(minHeight: 44)
+                    Picker("Type", selection: Binding(get: { type }, set: { exercise.loadType = $0 })) {
                         ForEach(LoadType.allCases, id: \.self) { Text($0.label).tag($0) }
+                    }.pickerStyle(.menu)
+                } footer: { if type != .weight { Text(type.entryHint) } }
+                if live {
+                    Section {
+                        Button {
+                            saveToPlan.toggle()
+                        } label: {
+                            HStack {
+                                Text("Save to plan")
+                                Spacer()
+                                Image(systemName: saveToPlan ? "checkmark.circle.fill" : "circle")
+                            }.frame(minHeight: 44).contentShape(Rectangle())
+                        }
+                        .accessibilityValue(saveToPlan ? "On" : "Off")
+                        .accessibilityAddTraits(saveToPlan ? .isSelected : [])
+                    } footer: {
+                        Text(saveToPlan ? "Saves on finish. Discard cancels the change." : "This workout only.")
                     }
-                } footer: { Text(loadTypeHelp(ex.effectiveLoadType)) }
-
-                if showsSets { Section("Sets") {
-                    ForEach(Array(rows.enumerated()), id: \.offset) { i, row in
-                        HStack {
-                            Text("Set \(i + 1)").foregroundStyle(.secondary).frame(width: 52, alignment: .leading)
-                            Button(row.weight.isEmpty ? "Add" : row.weight) { loadEdit = i }
-                                .buttonStyle(.borderless).foregroundStyle(row.weight.isEmpty ? .secondary : .primary)
-                            Spacer()
-                            Button(row.reps.isEmpty ? "Reps" : row.reps) { repsEdit = i }
-                                .buttonStyle(.borderless).foregroundStyle(.secondary)
+                }
+                if showRows {
+                    Section {
+                        if size < .xxLarge {
+                            HStack(spacing: 10) {
+                                Text("Set").frame(width: 32)
+                                Text(type == .weight || type == .dumbbell ? "Weight (lb)" : type.inputUnit)
+                                    .frame(maxWidth: .infinity)
+                                Text("Reps").frame(width: 72)
+                                Color.clear.frame(width: 44, height: 1)
+                            }
+                            .font(.caption.weight(.semibold)).foregroundStyle(Page.secondary)
+                            .accessibilityHidden(true).listRowSeparator(.hidden)
+                            .listRowInsets(EdgeInsets(top: 12, leading: 12, bottom: 0, trailing: 8))
+                        }
+                        ForEach($rows) { $row in
+                            let index = rows.firstIndex { $0.id == row.id } ?? 0
+                            draftRow($row, index: index)
+                                .listRowSeparator(.hidden)
+                                .listRowInsets(EdgeInsets(top: 5, leading: 12, bottom: 5, trailing: 8))
+                        }
+                        Button("Add set", systemImage: "plus") {
+                            focus = nil
+                            if var copy = rows.last { copy.id = newID(); rows.append(copy) }
+                        }.frame(minHeight: 44)
+                        if let removed {
+                            Button("Undo remove set", systemImage: "arrow.uturn.backward") {
+                                rows.insert(removed.row, at: min(removed.index, rows.count))
+                                self.removed = nil
+                            }
+                        }
+                    } header: {
+                        Text("Working sets").eyebrow()
+                    } footer: {
+                        if rows.contains(where: { $0.result(type) == nil }) {
+                            Text("Check the weight format and enter reps for each set.").foregroundStyle(Theme.warning)
                         }
                     }
-                    .onDelete { idx in
-                        var r = rows
-                        r.remove(atOffsets: idx)
-                        if !r.isEmpty { store.mutate { $0.setRows(exerciseId, r) } }
-                    }
-                    .deleteDisabled(rows.count <= 1)
-                    Button { store.mutate { $0.setRows(exerciseId, rows + [rows.last ?? SetRow(weight: "", reps: "× 6")]) } } label: {
-                        Label("Add Set", systemImage: "plus")
-                    }
-                } }
+                } else {
+                    Text("Edit individual sets in All. Completed sets keep their logged values.").foregroundStyle(Page.secondary)
+                }
                 Section {
-                    Toggle("Compound", isOn: Binding(get: { ex.isCompound }, set: { v in
-                        store.mutate { $0.updateExercise(exerciseId) { $0.compound = v } }
-                    }))
-                    Stepper(value: Binding(get: { ex.effectiveIncrement }, set: { v in
-                        store.mutate { $0.updateExercise(exerciseId) { $0.loadIncrement = v } }
-                    }), in: 0.5...50, step: ex.effectiveIncrement >= 5 ? 2.5 : 0.5) {
-                        LabeledContent("Step", value: fmtNum(ex.effectiveIncrement))
+                    Toggle("Warm-ups", isOn: Binding(get: { exercise.warmup == true }, set: { exercise.warmup = $0 }))
+                    if exercise.warmup == true {
+                        Text("Two optional sets · 2 min rest").font(.subheadline).foregroundStyle(Page.secondary)
                     }
-                    Stepper(value: Binding(get: { ex.restSeconds ?? 180 }, set: { v in
-                        store.mutate { $0.updateExercise(exerciseId) { $0.restSeconds = v } }
-                    }), in: 15...600, step: 15) {
-                        LabeledContent("Rest", value: fmtClock(Double(ex.restSeconds ?? 180)))
+                    DisclosureGroup("Notes, rest and coach", isExpanded: $details) {
+                        TextField("Seat, pin, grip", text: Binding(get: { exercise.note ?? "" }, set: { exercise.note = $0 }),
+                                  axis: .vertical).focused($focus, equals: "notes")
+                        Toggle("Compound", isOn: Binding(get: { exercise.isCompound }, set: { exercise.compound = $0 }))
+                        Text("Coach target · \(exercise.repGoal) reps").foregroundStyle(Page.secondary)
+                        Stepper("Step · \(fmtNum(exercise.effectiveIncrement))",
+                                value: Binding(get: { exercise.effectiveIncrement }, set: { exercise.loadIncrement = $0 }),
+                                in: 0.5...50, step: exercise.effectiveIncrement >= 5 ? 2.5 : 0.5)
+                        Stepper("Rest · \(fmtClock(Double(exercise.restSeconds ?? rest.defaultSec)))",
+                                value: Binding(get: { exercise.restSeconds ?? rest.defaultSec }, set: { exercise.restSeconds = $0 }),
+                                in: 15...600, step: 15)
+                        if exercise.restSeconds != nil { Button("Use default rest") { exercise.restSeconds = nil } }
                     }
-                } header: { Text("Workout") } footer: { Text("Aim for \(ex.repGoal) reps. Compound lifts aim for 6, others 8.") }
-                Section {
-                    Toggle("Warm-ups", isOn: Binding(get: { ex.warmup == true }, set: { v in
-                        store.mutate { $0.updateExercise(exerciseId) { $0.warmup = v ? true : nil } }
-                    }))
-                    if ex.warmup == true {
-                        Text(ex.warmupPlan.map { "\($0.weight.isEmpty ? "—" : $0.weight) \($0.reps)" }.joined(separator: ", "))
-                            .foregroundStyle(.secondary)
-                    }
-                } footer: { Text("2 optional sets first, 2 min rest. Not counted by the coach.") }
+                }
             }
-            .navigationTitle(ex.name)
-            .pageBackground()
-            .navigationBarTitleDisplayMode(.inline)
+            .listSectionSpacing(18).pageBackground().scrollDismissesKeyboard(.interactively)
+            .navigationTitle(isNew ? "Add exercise" : "Edit exercise").navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                if !showsSets { ToolbarItem(placement: .topBarLeading) { BackButton() } }
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button("Save", action: commit).disabled(!valid) }
             }
-            .onAppear { name = ex.name; note = ex.note ?? "" }
-            .onDisappear { commitName(); commitNote() }
-            .sheet(item: Binding(get: { loadEdit.map(IndexBox.init) }, set: { loadEdit = $0?.i })) { box in
-                LoadEditorSheet(title: "\(ex.name) · set \(box.i + 1)", loadType: ex.effectiveLoadType, initial: rows[box.i].weight) { w in
-                    var r = rows; r[box.i].weight = w
-                    store.mutate { $0.setRows(exerciseId, r) }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if focus != nil {
+                    Button("Done") { focus = nil }
+                        .font(.headline).frame(maxWidth: .infinity, minHeight: 44, alignment: .trailing)
+                        .padding(.horizontal, 20).background(.regularMaterial)
                 }
             }
-            .sheet(item: Binding(get: { repsEdit.map(IndexBox.init) }, set: { repsEdit = $0?.i })) { box in
-                RepsEditorSheet(title: "\(ex.name) · set \(box.i + 1)", initial: rows[box.i].reps) { reps in
-                    var r = rows; r[box.i].reps = reps
-                    store.mutate { $0.setRows(exerciseId, r) }
-                }
+            .onAppear { if isNew { focus = "name" } }
+        }
+        .environment(\.editMode, .constant(.inactive))
+    }
+
+    private func draftRow(_ row: Binding<DraftRow>, index: Int) -> some View {
+        let n = index + 1
+        let id = row.wrappedValue.id
+        let layout = size >= .xxLarge ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout(spacing: 10))
+        return layout {
+            if size >= .xxLarge {
+                Text("Set \(n)").font(.headline)
+                Text(type == .weight || type == .dumbbell ? "Weight (lb)" : type.inputUnit).foregroundStyle(Page.secondary)
+            } else {
+                Text("\(n)").monospacedDigit().foregroundStyle(Theme.lift).frame(width: 32).accessibilityHidden(true)
             }
+            TextField(type.inputUnit, text: row.load)
+                .keyboardType(type == .weight || type == .dumbbell ? .decimalPad : .default)
+                .autocorrectionDisabled().textInputAutocapitalization(.never)
+                .focused($focus, equals: id + "load").fieldSurface(active: focus == id + "load")
+                .accessibilityLabel("Set \(n) weight, \(type.inputUnit)")
+            if size >= .xxLarge { Text("Reps").foregroundStyle(Page.secondary) }
+            TextField("Reps", text: row.reps).keyboardType(.numberPad)
+                .focused($focus, equals: id + "reps").fieldSurface(active: focus == id + "reps")
+                .frame(width: size >= .xxLarge ? nil : 72)
+                .accessibilityLabel("Set \(n) reps")
+            Menu {
+                Button("Duplicate set", systemImage: "plus.square.on.square") {
+                    focus = nil
+                    var copy = row.wrappedValue
+                    copy.id = newID()
+                    rows.insert(copy, at: n)
+                }
+                Button("Remove set", systemImage: "minus.circle", role: .destructive) {
+                    focus = nil
+                    removed = (index, rows.remove(at: index))
+                }.disabled(rows.count == 1)
+            } label: { Image(systemName: "ellipsis").foregroundStyle(Page.secondary).frame(width: 44, height: 44) }
+            .accessibilityLabel("Set \(n) options")
         }
+        .textFieldStyle(.plain).multilineTextAlignment(.center).font(.body.weight(.medium).monospacedDigit())
     }
 
-    private func commitName() {
-        let n = name.trimmingCharacters(in: .whitespaces)
-        guard !n.isEmpty, n != store.db.exercises.first(where: { $0.id == exerciseId })?.name else { return }
-        store.mutate { $0.updateExercise(exerciseId) { $0.name = n } }
-    }
-
-    private func commitNote() {
-        let n = note.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard n != (store.db.exercises.first(where: { $0.id == exerciseId })?.note ?? "") else { return }
-        store.mutate { $0.updateExercise(exerciseId) { $0.note = n.isEmpty ? nil : n } }
-    }
-
-    private func loadTypeHelp(_ t: LoadType) -> String {
-        switch t {
-        case .weight: "e.g. 225 lb"
-        case .dumbbell: "e.g. 70 lb (each)"
-        case .machine: "e.g. 12, 120 lb, Max + 10"
-        case .plates: "e.g. 5 pl + 25"
-        case .bodyweight: "e.g. BW, +70, −25"
-        case .free: "Any text"
+    private func commit() {
+        guard valid else { return }
+        var result = exercise
+        result.name = title
+        if showRows {
+            let values = rows.compactMap { $0.result(type) }
+            guard let first = values.first, values.count == rows.count else { return }
+            result.setRows = values
+            result.sets = values.count
+            result.weight = first.weight
+            result.reps = first.reps
         }
+        save(result, saveToPlan)
+        dismiss()
     }
 }
 
-private struct IndexBox: Identifiable { let i: Int; var id: Int { i } }
+struct DraftRow: Identifiable {
+    var id = newID()
+    var load: String
+    var reps: String
+    let original: SetRow
+    let originalType: LoadType
+    let initialLoad: String
+
+    init(_ row: SetRow, type: LoadType) {
+        original = row
+        originalType = type
+        initialLoad = (type == .weight || type == .dumbbell) && row.weight.hasSuffix(" lb")
+            ? String(row.weight.dropLast(3)) : row.weight
+        load = initialLoad
+        reps = bareReps(row.reps)
+    }
+
+    func result(_ type: LoadType) -> SetRow? {
+        let input = load.trimmingCharacters(in: .whitespaces)
+        let raw = input.replacingOccurrences(of: ",", with: ".")
+        let weight: String
+        if type == originalType && load == initialLoad { weight = original.weight }
+        else if type == .free { weight = input }
+        else if raw.isEmpty { weight = type == .bodyweight ? "BW" : "" }
+        else {
+            guard raw.range(of: type.pattern, options: [.regularExpression, .caseInsensitive]) != nil else { return nil }
+            let parsed = parseLoad(raw, type: type)
+            guard (parsed.n ?? 0) < 100000, abs(parsed.add ?? 0) < 100000 else { return nil }
+            weight = formatLoad(parsed)
+        }
+        if reps == bareReps(original.reps) { return SetRow(weight: weight, reps: original.reps) }
+        guard let count = Int(reps), (1...9999).contains(count) else { return nil }
+        return SetRow(weight: weight, reps: repsToken(reps))
+    }
+}
+
+private extension LoadType {
+    var pattern: String {
+        let number = #"\d+(?:\.\d+)?"#
+        switch self {
+        case .weight, .dumbbell: return "^\(number)(?:\\s*lbs?)?$"
+        case .machine: return "^(?:\(number)(?:\\s+lbs?)?|Max(?:\\s*\\+\\s*\(number))?)$"
+        case .plates: return "^\(number)(?:\\s*pl)?(?:\\s*\\+\\s*\(number))?$"
+        case .bodyweight: return "^(?:BW|[+−-]\\s*\(number))$"
+        case .free: return ".*"
+        }
+    }
+    var inputUnit: String {
+        switch self {
+        case .weight, .dumbbell: "Weight"
+        case .machine: "Pin or lb"
+        case .plates: "Plates"
+        case .bodyweight: "BW"
+        case .free: "Load"
+        }
+    }
+    var entryHint: String {
+        switch self {
+        case .weight: "Weight in pounds"
+        case .dumbbell: "Pounds per hand"
+        case .machine: "Pin number, 120 lb, Max or Max + 10"
+        case .plates: "Plate count + extra lb, e.g. 4 pl + 25"
+        case .bodyweight: "BW, +25 lb added (+25) or 15 lb assisted (−15)"
+        case .free: "Describe the load in your own words."
+        }
+    }
+}

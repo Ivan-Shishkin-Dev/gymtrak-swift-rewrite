@@ -143,7 +143,8 @@ extension Snapshot {
     }
 
     private func doneSets(_ sessionId: String) -> [(WorkoutSet, Double?)] {
-        let types = Dictionary(exercises.map { ($0.id, $0.effectiveLoadType) }, uniquingKeysWith: { a, _ in a })
+        let source = sessions.first { $0.id == sessionId }?.routine ?? exercises
+        let types = Dictionary(source.map { ($0.id, $0.effectiveLoadType) }, uniquingKeysWith: { a, _ in a })
         return sets.filter { $0.sessionId == sessionId && $0.isDone }.map { st in
             let type = types[st.exerciseId] ?? inferLoadType(st.weight)
             return (st, setPounds(st.weight, type: type))

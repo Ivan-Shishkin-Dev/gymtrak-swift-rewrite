@@ -80,10 +80,10 @@ final class Store {
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         var snap = try JSONDecoder().decode(Snapshot.self, from: Data(contentsOf: url))
         if snap.programWeeks == nil { snap.programWeeks = db.programWeeks }
-        if let current = try? JSONEncoder().encode(db) {
-            try? FileManager.default.createDirectory(at: backupDir, withIntermediateDirectories: true)
-            try? current.write(to: backupDir.appending(path: "\(stem)-before-restore.json"), options: .atomic)
-        }
+        // Do not replace live data if its recovery copy cannot be written.
+        let current = try JSONEncoder().encode(db)
+        try FileManager.default.createDirectory(at: backupDir, withIntermediateDirectories: true)
+        try current.write(to: backupDir.appending(path: "\(stem)-before-restore.json"), options: .atomic)
         db = snap
         dirty = true
         flush()

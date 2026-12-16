@@ -216,6 +216,16 @@ struct Session: Codable, Identifiable, Hashable, Sendable {
     var run: RunLog?
     /// Exercises pushed to the end of this workout ("Do later"), in the order they were pushed.
     var deferred: [String]?
+    /// Optional for backups made before workouts had their own exercise list.
+    var routine: [Exercise]?
+    var saveExerciseIDs: [String]?
+    var saveOrder: Bool?
+    var planChange: PlanChange?
+
+    struct PlanChange: Codable, Hashable, Sendable {
+        var before: [Exercise]
+        var after: [Exercise]
+    }
 
     var isRun: Bool { (type ?? .lift) == .run }
     var isDeleted: Bool { deleted ?? false }
@@ -241,6 +251,10 @@ struct Session: Codable, Identifiable, Hashable, Sendable {
         try c.encodeIfPresent(deload, forKey: .deload)
         try c.encodeIfPresent(run, forKey: .run)
         try c.encodeIfPresent(deferred, forKey: .deferred)
+        try c.encodeIfPresent(routine, forKey: .routine)
+        try c.encodeIfPresent(saveExerciseIDs, forKey: .saveExerciseIDs)
+        try c.encodeIfPresent(saveOrder, forKey: .saveOrder)
+        try c.encodeIfPresent(planChange, forKey: .planChange)
     }
 }
 
@@ -301,6 +315,7 @@ struct Snapshot: Codable, Sendable {
         for e in exercises { m = max(m, e.updatedAt) }
         for s in sessions { m = max(m, s.updatedAt) }
         for s in sets { m = max(m, s.updatedAt) }
+        for w in warmups ?? [] { m = max(m, w.updatedAt) }
         for w in programWeeks ?? [] { m = max(m, w.updatedAt) }
         return m
     }

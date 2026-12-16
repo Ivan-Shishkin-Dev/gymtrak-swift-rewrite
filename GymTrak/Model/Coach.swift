@@ -144,7 +144,7 @@ extension Snapshot {
     func prs(sessionId: String) -> [(Exercise, before: Double, now: Double)] {
         guard let session = sessions.first(where: { $0.id == sessionId }) else { return [] }
         var out: [(Exercise, before: Double, now: Double)] = []
-        for ex in exercises {
+        for ex in sessionExercises(session) {
             let type = ex.effectiveLoadType
             let now = sets
                 .filter { $0.sessionId == sessionId && $0.isDone && $0.exerciseId == ex.id }
@@ -160,8 +160,25 @@ extension Snapshot {
         return out
     }
 
+    /// Keep progressing from completed work without writing those loads into the template.
+    /// A manual plan edit takes precedence. Extra sets never grow the prescribed set count.
+    func coachBaseline(_ exercise: Exercise) -> Exercise {
+        guard let last = sessions.filter({ s in
+            !s.isDeleted && !s.isRun && (s.finishedAt ?? 0) > exercise.updatedAt &&
+            s.routine?.contains(where: { $0.id == exercise.id && $0.effectiveLoadType == exercise.effectiveLoadType }) == true
+        }).max(by: { ($0.finishedAt ?? 0) < ($1.finishedAt ?? 0) }) else { return exercise }
+        var ex = exercise
+        var rows = ex.rows
+        for st in sets(of: last.id) where st.exerciseId == ex.id && st.isDone && rows.indices.contains(st.setIndex) {
+            rows[st.setIndex].weight = st.weight
+        }
+        ex.setRows = rows
+        return ex
+    }
+
     /// What to aim for next time on this exercise.
     func liftAdvice(for ex: Exercise, deload: Bool = false, today: String = DateKey.key(Date())) -> LiftAdvice {
+        let ex = coachBaseline(ex)
         var a = rawLiftAdvice(for: ex, deload: deload, today: today)
         a.sets = ex.rows.enumerated().map { i, row in
             let w = coachShift(row.weight, ex: ex, steps: a.steps)
@@ -318,8 +335,9 @@ extension Snapshot {
     mutating func applyCoach(sessionId: String, ex: Exercise, advice: LiftAdvice, now: EpochMs = nowMs()) {
         let mine = sets.indices.filter { sets[$0].sessionId == sessionId && sets[$0].exerciseId == ex.id }
             .sorted { sets[$0].setIndex < sets[$1].setIndex }
+        let base = coachBaseline(ex).rows
         for (n, i) in mine.enumerated() {
-            let w = coachShift(sets[i].weight, ex: ex, steps: advice.steps)
+            let w = coachShift(base.indices.contains(n) ? base[n].weight : sets[i].weight, ex: ex, steps: advice.steps)
             sets[i].weight = w
             sets[i].targetWeight = w
             sets[i].weightNum = numericLoad(w)
