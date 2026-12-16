@@ -31,10 +31,10 @@ struct HistoryView: View {
                             weekOffset = Int((Double(days) / 7).rounded())
                         }
                         MetricStrip {
-                            Metric(title: "Lifts", value: "\(s.workouts)", icon: "dumbbell")
-                            Metric(title: "Runs", value: "\(s.runs)", icon: "figure.run")
-                            Metric(title: "Miles", value: s.runMiles > 0 ? String(format: "%.1f", s.runMiles) : "—", icon: "location")
-                            Metric(title: "Avg lift", value: s.avgWorkoutMinutes.map { "\(Int($0.rounded()))m" } ?? "—", icon: "clock")
+                            Metric(title: "Lifts", value: "\(s.workouts)")
+                            Metric(title: "Runs", value: "\(s.runs)")
+                            Metric(title: "Miles", value: s.runMiles > 0 ? String(format: "%.1f", s.runMiles) : "—")
+                            Metric(title: "Avg lift", value: s.avgWorkoutMinutes.map { "\(Int($0.rounded()))m" } ?? "—")
                         }
                     }
                     PrimaryButton(title: "Exercise trends", icon: "chart.line.uptrend.xyaxis", muted: true) {
@@ -58,11 +58,11 @@ struct HistoryView: View {
                 .padding(.bottom, 24)
             }
             .background(Page.bg)
-            .navigationTitle("History").navigationBarTitleDisplayMode(.large)
+            .topLeftTitle("History")
             .sheet(isPresented: $trends) { TrendBrowser() }
-            .navigationDestination(for: SessionRef.self) { SessionDetailView(sessionId: $0.id) }
-            .navigationDestination(for: RunRef.self) { RunDetailView(runId: $0.id) }
-            .navigationDestination(for: String.self) { DayScreen(date: $0) }
+            .navigationDestination(for: SessionRef.self) { SessionDetailView(sessionId: $0.id).clearsDock() }
+            .navigationDestination(for: RunRef.self) { RunDetailView(runId: $0.id).clearsDock() }
+            .navigationDestination(for: String.self) { DayScreen(date: $0).clearsDock() }
             .refreshable { await connections.refresh() }
         }
     }
@@ -70,7 +70,7 @@ struct HistoryView: View {
     /// "This week", "Last week", or the dates, with arrows that only show when there's a week to go to.
     private func weekPicker(monday: String, sunday: String, canGoBack: Bool) -> some View {
         HStack {
-            Button { weekOffset -= 1 } label: { Image(systemName: "chevron.left").frame(width: 44, height: 44).contentShape(Rectangle()) }
+            Button { weekOffset -= 1 } label: { IconControl(systemName: "chevron.left") }
                 .disabled(!canGoBack).opacity(canGoBack ? 1 : 0)
                 .accessibilityLabel("Previous week")
             Spacer()
@@ -81,13 +81,12 @@ struct HistoryView: View {
                     .font(.caption).foregroundStyle(Page.secondary)
             }
             Spacer()
-            Button { weekOffset += 1 } label: { Image(systemName: "chevron.right").frame(width: 44, height: 44).contentShape(Rectangle()) }
+            Button { weekOffset += 1 } label: { IconControl(systemName: "chevron.right") }
                 .disabled(weekOffset >= 0).opacity(weekOffset >= 0 ? 0 : 1)
                 .accessibilityLabel("Next week")
         }
-        .font(.subheadline.weight(.semibold))
-        .foregroundStyle(Page.secondary)
-        .buttonStyle(.plain)
+        .buttonStyle(PressStyle())
+        .padding(.horizontal, -4)
     }
 }
 
@@ -131,9 +130,8 @@ struct SessionDetailView: View {
                         PageSection(name, trailing: {
                             if prNames.contains(name) { Image(systemName: "trophy") }
                             if let ex = db.sessionExercises(session).first(where: { $0.id == key }) {
-                                Button { history = ex } label: {
-                                    Image(systemName: "chart.line.uptrend.xyaxis").frame(width: 44, height: 44)
-                                }.accessibilityLabel("Trends for \(name)")
+                                Button { history = ex } label: { IconControl(systemName: "chart.line.uptrend.xyaxis") }
+                                    .buttonStyle(PressStyle()).accessibilityLabel("Trends for \(name)")
                             }
                         }) {
                             VStack(spacing: 0) {
@@ -151,7 +149,7 @@ struct SessionDetailView: View {
                     }
                 }
                 .padding(.horizontal, 20)
-                .padding(.bottom, 60)
+                .padding(.bottom, 24)
             }
             .background(Page.bg)
             .navigationTitle(title)
@@ -162,14 +160,14 @@ struct SessionDetailView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
-                        Button("Delete Workout", systemImage: "trash", role: .destructive) { confirmDelete = true }
+                        Button("Delete workout", systemImage: "trash", role: .destructive) { confirmDelete = true }
                     } label: { Image(systemName: "ellipsis") }
                         .accessibilityLabel("Workout options")
                 }
             }
             .sheet(item: $history) { ex in NavigationStack { ExerciseHistoryView(ex: ex) } }
             .confirmationDialog("Delete this workout?", isPresented: $confirmDelete, titleVisibility: .visible) {
-                Button("Delete Workout", role: .destructive) {
+                Button("Delete workout", role: .destructive) {
                     store.mutate { $0.deleteSession(sessionId) }
                     dismiss()
                 }
@@ -221,7 +219,7 @@ struct RunDetailView: View {
                     }
                 }
                 .padding(.horizontal, 20)
-                .padding(.bottom, 60)
+                .padding(.bottom, 24)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .background(Page.bg)

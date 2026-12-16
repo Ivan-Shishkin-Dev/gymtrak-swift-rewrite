@@ -155,7 +155,7 @@ extension LoadType {
         case .dumbbell: return "lb per hand"
         case .machine:
             let p = parseLoad(raw, type: .machine)
-            return p.max ? "Max" : p.lb ? "lb" : "Level"
+            return p.max ? "Max" : p.lb ? "Weight" : "Level"
         case .plates: return "Plates + extra lb"
         case .bodyweight: return "Bodyweight ± lb"
         case .free: return "Load"

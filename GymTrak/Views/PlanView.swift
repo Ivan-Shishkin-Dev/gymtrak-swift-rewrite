@@ -34,12 +34,14 @@ struct PlanView: View {
                             }
                         }
                     }
-                } header: { Text("Lift days").eyebrow() }
+                } header: { Text("Lift days") }
                 .listRowSeparator(.hidden)
-                Button("Add day", systemImage: "plus") { name = ""; adding = true }
-                    .frame(minHeight: 44)
                 Section {
-                    NavigationLink { ScheduleView() } label: {
+                    Button("Add day", systemImage: "plus") { name = ""; adding = true }
+                        .buttonStyle(ControlButtonStyle(wide: true)).bareRow()
+                }.listSectionSpacing(4)
+                Section {
+                    NavigationLink { ScheduleView().clearsDock() } label: {
                         Label {
                             VStack(alignment: .leading, spacing: 4) {
                                 Text("Schedule")
@@ -48,8 +50,8 @@ struct PlanView: View {
                                         .font(.subheadline).foregroundStyle(Page.secondary)
                                 }
                             }
-                        } icon: { Image(systemName: "calendar") }
-                    }
+                        } icon: { Image(systemName: "calendar").foregroundStyle(Page.secondary) }
+                    }.listRowBackground(Page.fill)
                 }
                 let archived = db.sortedDays.filter(\.isArchived)
                 if !archived.isEmpty {
@@ -59,15 +61,16 @@ struct PlanView: View {
                                 Text(day.name)
                                 Spacer()
                                 Button("Restore") { store.mutate { $0.archiveDay(day.id, false) } }
-                            }
+                                    .buttonStyle(ControlButtonStyle(compact: true))
+                            }.listRowBackground(Page.fill)
                         }
                     }
                 }
             }
             .listRowSpacing(10)
             .listSectionSpacing(16)
-            .navigationTitle("Plan").navigationBarTitleDisplayMode(.large).pageBackground()
-            .navigationDestination(for: Int.self) { DayDetailView(dayId: $0) }
+            .topLeftTitle("Plan").pageBackground()
+            .navigationDestination(for: Int.self) { DayDetailView(dayId: $0).clearsDock() }
             .toolbar { ToolbarItem(placement: .topBarTrailing) { EditButton() } }
             .alert("Add day", isPresented: $adding) {
                 TextField("Day name", text: $name)
@@ -95,22 +98,28 @@ struct PlanView: View {
         let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout(spacing: 16))
         return layout {
             if days.count == 1 {
-                Text(days[0].uppercased()).font(.caption.bold()).tracking(0.6)
-                    .foregroundStyle(Theme.lift)
-                    .frame(minWidth: 50, minHeight: 50)
-                    .background(Theme.lift.opacity(0.11), in: RoundedRectangle(cornerRadius: 15))
+                Text(days[0]).font(.subheadline.weight(.medium)).foregroundStyle(Page.secondary)
+                    .frame(minWidth: 36, alignment: .leading)
             }
-            VStack(alignment: .leading, spacing: 5) {
+            VStack(alignment: .leading, spacing: 4) {
                 if days.count != 1 {
-                    Text(days.isEmpty ? "Unscheduled" : days.joined(separator: " · ")).eyebrow()
+                    Text(days.isEmpty ? "Unscheduled" : days.joined(separator: " · ")).font(.subheadline).foregroundStyle(Page.secondary)
                 }
                 Text(day.name).font(.title3.bold())
-                Text("\(exercises.count) \(exercises.count == 1 ? "exercise" : "exercises")  ·  \(exercises.reduce(0) { $0 + $1.rows.count }) sets")
+                Text("\(exercises.count) \(exercises.count == 1 ? "exercise" : "exercises") · \(exercises.reduce(0) { $0 + $1.rows.count }) sets")
                     .font(.subheadline).foregroundStyle(Page.secondary)
             }
         }
         .padding(.vertical, 10)
         .accessibilityElement(children: .combine)
+    }
+}
+
+extension View {
+    /// A list row that is only a button: no card behind it. The list rounds off the row's corners,
+    /// so the row is taller than the button to keep the button's own corners whole.
+    func bareRow() -> some View {
+        listRowInsets(EdgeInsets(top: 12, leading: 0, bottom: 12, trailing: 0)).listRowBackground(Color.clear).listRowSeparator(.hidden)
     }
 }
 
@@ -137,18 +146,20 @@ struct DayDetailView: View {
         List {
             Section {
                 ForEach(Array(items.enumerated()), id: \.element.id) { index, ex in
-                    HStack(spacing: 10) {
-                        Text(String(format: "%02d", index + 1))
-                            .font(.subheadline.weight(.semibold).monospacedDigit())
-                            .foregroundStyle(Theme.lift).accessibilityHidden(true)
+                    HStack(spacing: 4) {
                         Button {
                             editing = ex
                         } label: {
-                            VStack(alignment: .leading, spacing: 5) {
-                                Text(ex.name).font(.headline).foregroundStyle(Page.text)
-                                Text(exerciseSummary(ex.rows)).font(.subheadline).foregroundStyle(Page.secondary)
+                            HStack(spacing: 8) {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(ex.name).font(.headline).foregroundStyle(Page.text)
+                                    Text(exerciseSummary(ex.rows)).font(.subheadline).foregroundStyle(Page.secondary)
+                                }
+                                .multilineTextAlignment(.leading)
+                                Spacer(minLength: 0)
+                                IconControl(systemName: "pencil")
                             }
-                            .frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
+                            .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
@@ -157,39 +168,39 @@ struct DayDetailView: View {
                             Button("History", systemImage: "chart.line.uptrend.xyaxis") { history = ex }
                             moveButtons(index: index, count: items.count) { move(IndexSet(integer: index), $0) }
                             Button("Delete exercise", systemImage: "trash", role: .destructive) { removing = ex }
-                        } label: {
-                            Image(systemName: "ellipsis").foregroundStyle(Page.secondary).frame(width: 44, height: 44)
-                        }
-                        .buttonStyle(.borderless).accessibilityLabel("\(ex.name) options")
+                        } label: { IconControl(systemName: "ellipsis") }
+                        .buttonStyle(PressStyle()).accessibilityLabel("\(ex.name) options")
                     }
                     .padding(.vertical, 4).listRowBackground(Page.fill)
                 }
                 .onMove(perform: move)
             } header: {
-                Text("\(items.count) \(items.count == 1 ? "exercise" : "exercises")  ·  \(items.reduce(0) { $0 + $1.rows.count }) sets").eyebrow()
+                Text("\(items.count) \(items.count == 1 ? "exercise" : "exercises") · \(items.reduce(0) { $0 + $1.rows.count }) sets")
             } footer: {
-                if items.isEmpty { Text("Add your first exercise below.") }
+                if items.isEmpty { Footnote("Add your first exercise below.") }
             }
+            // In the list, not docked: the Resume bar covers anything docked here.
+            Section {
+                VStack(spacing: 8) {
+                    PrimaryButton(title: "Add exercise", icon: "plus") { editing = .draft(dayId) }
+                    if let undo, expected == items {
+                        Button("Undo last change", systemImage: "arrow.uturn.backward") {
+                            store.mutate { db in
+                                db.exercises.removeAll { $0.dayId == dayId }
+                                db.exercises += undo
+                            }
+                            self.undo = nil
+                        }.buttonStyle(ControlButtonStyle(wide: true))
+                    }
+                }.bareRow()
+            }.listSectionSpacing(4)
         }
+        .listSectionSpacing(16)
         .environment(\.editMode, .constant(.active))
         .pageBackground()
         .navigationTitle(name).navigationBarTitleDisplayMode(.inline)
         .toolbar {
             Button("Rename day", systemImage: "pencil") { title = name; renaming = true }
-        }
-        .safeAreaInset(edge: .bottom) {
-            VStack(spacing: 6) {
-                if let undo, expected == items {
-                    Button("Undo last change", systemImage: "arrow.uturn.backward") {
-                        store.mutate { db in
-                            db.exercises.removeAll { $0.dayId == dayId }
-                            db.exercises += undo
-                        }
-                        self.undo = nil
-                    }.frame(minHeight: 44)
-                }
-                PrimaryButton(title: "Add exercise", icon: "plus") { editing = .draft(dayId) }
-            }.padding(.horizontal, 20).padding(.vertical, 10).background(Page.bg)
         }
         .alert("Rename day", isPresented: $renaming) {
             TextField("Day name", text: $title)
@@ -276,6 +287,7 @@ struct ExerciseEditorView: View {
     var body: some View {
         NavigationStack {
             Form {
+                Group {
                 Section {
                     TextField("Exercise name", text: $exercise.name, axis: .vertical)
                         .font(.title3.weight(.semibold)).lineLimit(1...4).focused($focus, equals: "name")
@@ -283,22 +295,12 @@ struct ExerciseEditorView: View {
                     Picker("Type", selection: Binding(get: { type }, set: { exercise.loadType = $0 })) {
                         ForEach(LoadType.allCases, id: \.self) { Text($0.label).tag($0) }
                     }.pickerStyle(.menu)
-                } footer: { if type != .weight { Text(type.entryHint) } }
+                } footer: { if type != .weight { Footnote(type.entryHint) } }
                 if live {
                     Section {
-                        Button {
-                            saveToPlan.toggle()
-                        } label: {
-                            HStack {
-                                Text("Save to plan")
-                                Spacer()
-                                Image(systemName: saveToPlan ? "checkmark.circle.fill" : "circle")
-                            }.frame(minHeight: 44).contentShape(Rectangle())
-                        }
-                        .accessibilityValue(saveToPlan ? "On" : "Off")
-                        .accessibilityAddTraits(saveToPlan ? .isSelected : [])
+                        Toggle("Save to plan", isOn: $saveToPlan)
                     } footer: {
-                        Text(saveToPlan ? "Saves on finish. Discard cancels the change." : "This workout only.")
+                        Footnote(saveToPlan ? "Saves on finish. Discard cancels the change." : "This workout only.")
                     }
                 }
                 if showRows {
@@ -324,15 +326,19 @@ struct ExerciseEditorView: View {
                         Button("Add set", systemImage: "plus") {
                             focus = nil
                             if var copy = rows.last { copy.id = newID(); rows.append(copy) }
-                        }.frame(minHeight: 44)
+                        }
+                        .buttonStyle(ControlButtonStyle(wide: true)).listRowSeparator(.hidden)
+                        .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 12, trailing: 12))
                         if let removed {
                             Button("Undo remove set", systemImage: "arrow.uturn.backward") {
                                 rows.insert(removed.row, at: min(removed.index, rows.count))
                                 self.removed = nil
                             }
+                            .buttonStyle(ControlButtonStyle(wide: true))
+                            .listRowInsets(EdgeInsets(top: 0, leading: 12, bottom: 12, trailing: 12))
                         }
                     } header: {
-                        Text("Working sets").eyebrow()
+                        Text("Working sets")
                     } footer: {
                         if rows.contains(where: { $0.result(type) == nil }) {
                             Text("Check the weight format and enter reps for each set.").foregroundStyle(Theme.warning)
@@ -357,11 +363,12 @@ struct ExerciseEditorView: View {
                         Stepper("Rest · \(fmtClock(Double(exercise.restSeconds ?? rest.defaultSec)))",
                                 value: Binding(get: { exercise.restSeconds ?? rest.defaultSec }, set: { exercise.restSeconds = $0 }),
                                 in: 15...600, step: 15)
-                        if exercise.restSeconds != nil { Button("Use default rest") { exercise.restSeconds = nil } }
+                        if exercise.restSeconds != nil { Button("Use default rest") { exercise.restSeconds = nil }.buttonStyle(ControlButtonStyle(compact: true)) }
                     }
                 }
+                }.listRowBackground(Page.fill)
             }
-            .listSectionSpacing(18).pageBackground().scrollDismissesKeyboard(.interactively)
+            .listSectionSpacing(16).pageBackground().scrollDismissesKeyboard(.interactively)
             .navigationTitle(isNew ? "Add exercise" : "Edit exercise").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
@@ -370,8 +377,8 @@ struct ExerciseEditorView: View {
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if focus != nil {
                     Button("Done") { focus = nil }
-                        .font(.headline).frame(maxWidth: .infinity, minHeight: 44, alignment: .trailing)
-                        .padding(.horizontal, 20).background(.regularMaterial)
+                        .buttonStyle(ControlButtonStyle(prominent: true)).frame(maxWidth: .infinity, alignment: .trailing)
+                        .padding(.horizontal, Page.gutter).padding(.vertical, 8).background(Page.bg)
                 }
             }
             .onAppear { if isNew { focus = "name" } }
@@ -388,7 +395,7 @@ struct ExerciseEditorView: View {
                 Text("Set \(n)").font(.headline)
                 Text(type == .weight || type == .dumbbell ? "Weight (lb)" : type.inputUnit).foregroundStyle(Page.secondary)
             } else {
-                Text("\(n)").monospacedDigit().foregroundStyle(Theme.lift).frame(width: 32).accessibilityHidden(true)
+                Text("\(n)").monospacedDigit().foregroundStyle(Page.secondary).frame(width: 32).accessibilityHidden(true)
             }
             TextField(type.inputUnit, text: row.load)
                 .keyboardType(type == .weight || type == .dumbbell ? .decimalPad : .default)
@@ -411,8 +418,8 @@ struct ExerciseEditorView: View {
                     focus = nil
                     removed = (index, rows.remove(at: index))
                 }.disabled(rows.count == 1)
-            } label: { Image(systemName: "ellipsis").foregroundStyle(Page.secondary).frame(width: 44, height: 44) }
-            .accessibilityLabel("Set \(n) options")
+            } label: { IconControl(systemName: "ellipsis") }
+            .buttonStyle(PressStyle()).accessibilityLabel("Set \(n) options")
         }
         .textFieldStyle(.plain).multilineTextAlignment(.center).font(.body.weight(.medium).monospacedDigit())
     }

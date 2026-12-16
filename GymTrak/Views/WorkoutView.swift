@@ -1,5 +1,7 @@
 import SwiftUI
 
+/// The live workout. "Set" shows one set at a time with big +/− controls; "All" lists every exercise
+/// as a checklist. Hold an exercise to drag it.
 struct WorkoutView: View {
     @Environment(Store.self) private var store
     @Environment(RestTimer.self) private var rest
@@ -18,7 +20,10 @@ struct WorkoutView: View {
     @State private var stepTick = 0
     @State private var undo: [WorkoutCheckpoint] = []
     @FocusState private var input: String?
-    @ScaledMetric(relativeTo: .largeTitle) private var numeral: CGFloat = 44
+    @ScaledMetric(relativeTo: .largeTitle) private var numeral: CGFloat = 52
+    @ScaledMetric(relativeTo: .title) private var nameSize: CGFloat = 30
+    /// One point at body size, so the checklist's numbers and columns grow with the text.
+    @ScaledMetric(relativeTo: .body) private var pt: CGFloat = 1
 
     enum Mode: String, CaseIterable { case current = "Set", all = "All" }
     enum Removal: Sendable { case exercise(Exercise), set(WorkoutSet) }
@@ -41,7 +46,7 @@ struct WorkoutView: View {
                     }
                 }
                 .safeAreaInset(edge: .top, spacing: 0) {
-                    header(session, done: done, total: working.count)
+                    header(done: done, total: working.count)
                 }
                 .safeAreaInset(edge: .bottom, spacing: 0) {
                     if input == nil {
@@ -58,13 +63,15 @@ struct WorkoutView: View {
                                 }
                             }
                             Spacer()
-                            Button("Done") { input = nil }.font(.headline).frame(minWidth: 54, minHeight: 44)
-                        }.padding(.horizontal, Page.gutter).background(.regularMaterial)
+                            Button("Done") { input = nil }.buttonStyle(ControlButtonStyle(prominent: true))
+                        }.padding(.horizontal, Page.gutter).padding(.vertical, 8).background(Page.bg)
                     }
                 }
-                .background(Page.bg)
+                .background(Page.bg).foregroundStyle(Page.text, Page.secondary)
                 .navigationTitle(name).navigationBarTitleDisplayMode(.inline)
-                .toolbar { toolbar(session) }
+                .toolbarBackground(Page.bg, for: .navigationBar)
+                .toolbarBackgroundVisibility(.visible, for: .navigationBar)
+                .toolbar { toolbar(session, name: name, active: pending.first?.ex, done: done, total: working.count) }
             }
             .onAppear { UIApplication.shared.isIdleTimerDisabled = true; RestTimer.requestPermission() }
             .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
@@ -125,59 +132,99 @@ struct WorkoutView: View {
         return names.isEmpty ? "Your plan stays unchanged." : "Save to plan on finish: " + names.joined(separator: ", ") + "."
     }
 
-    @ToolbarContentBuilder private func toolbar(_ session: Session) -> some ToolbarContent {
+    @ToolbarContentBuilder
+    private func toolbar(_ session: Session, name: String, active: Exercise?, done: Int, total: Int) -> some ToolbarContent {
         ToolbarItem(placement: .topBarLeading) {
             Button("Minimize workout", systemImage: "chevron.down") { dismiss() }
         }
+        ToolbarItem(placement: .principal) {
+            VStack(spacing: 0) {
+                Text(name).font(.headline).foregroundStyle(Page.text)
+                TimelineView(.periodic(from: .now, by: 1)) { ctx in
+                    Text("\(fmtClock(ctx.date.timeIntervalSince1970 - session.startedAt / 1000)) · \(done) of \(total) sets")
+                        .font(.caption).foregroundStyle(Page.secondary).monospacedDigit()
+                }
+            }.lineLimit(1)
+        }
         ToolbarItem(placement: .topBarTrailing) {
             Menu {
+                if let active { Button("Add set to \(active.name)", systemImage: "plus") { addSet(session, active) } }
+                Button("Add exercise", systemImage: "plus") { editing = .draft(session.dayId) }
                 Button("Start rest timer", systemImage: "timer") { rest.start() }
+                Toggle("Save order to plan on finish", systemImage: "bookmark", isOn: Binding(get: { session.saveOrder == true }, set: { value in
+                    change("save order") { db in
+                        if let i = db.sessions.firstIndex(where: { $0.id == session.id }) {
+                            db.sessions[i].saveOrder = value
+                            db.sessions[i].updatedAt = nowMs()
+                        }
+                    }
+                }))
+                Divider()
                 Button("Discard workout", systemImage: "trash", role: .destructive) { confirmDiscard = true }
             } label: { Image(systemName: "ellipsis") }.accessibilityLabel("Workout options")
         }
     }
 
-    private func header(_ session: Session, done: Int, total: Int) -> some View {
-        VStack(spacing: 6) {
-            HStack(spacing: 8) {
-                Picker("Workout view", selection: $mode) {
-                    ForEach(Mode.allCases, id: \.self) { Text($0.rawValue) }
-                }.pickerStyle(.segmented).frame(maxWidth: 160)
-                Spacer(minLength: 0)
-                TimelineView(.periodic(from: .now, by: 1)) { ctx in
-                    VStack(alignment: .trailing) {
-                        Text("\(done)/\(total) sets").font(.subheadline.bold())
-                        Text(fmtClock(ctx.date.timeIntervalSince1970 - session.startedAt / 1000))
-                            .font(.caption).foregroundStyle(Page.secondary)
-                    }.monospacedDigit()
+    private func header(done: Int, total: Int) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Page.divider)
+                    Capsule().fill(Theme.lift).frame(width: geo.size.width * Double(done) / Double(max(total, 1)))
                 }
-                Button {
-                    input = nil
-                    if let previous = undo.popLast() {
-                        store.mutate { previous.restore(in: &$0) }
-                        if previous.startedTimer { rest.stop() }
-                    }
-                } label: { Image(systemName: "arrow.uturn.backward").frame(width: 44, height: 44) }
-                .accessibilityLabel("Undo \(undo.last?.label ?? "change")").disabled(undo.isEmpty)
             }
-            ProgressView(value: Double(done), total: Double(max(1, total))).tint(Theme.lift)
-                .accessibilityLabel("Working sets").accessibilityValue("\(done) of \(total)")
+            .frame(height: 3).animation(.snappy, value: done)
+            .accessibilityElement().accessibilityLabel("Working sets").accessibilityValue("\(done) of \(total)")
+            HStack(spacing: 8) {
+                ForEach(Mode.allCases, id: \.self) { m in
+                    Button { input = nil; mode = m } label: { pill(m.rawValue, on: mode == m) }
+                        .buttonStyle(PressStyle()).accessibilityAddTraits(mode == m ? .isSelected : [])
+                }
+                Spacer(minLength: 0)
+                if !undo.isEmpty {
+                    Button {
+                        input = nil
+                        if let previous = undo.popLast() {
+                            store.mutate { previous.restore(in: &$0) }
+                            if previous.startedTimer { rest.stop() }
+                        }
+                    } label: { pill("Undo", icon: "arrow.uturn.backward") }
+                    .buttonStyle(PressStyle()).accessibilityLabel("Undo \(undo.last?.label ?? "change")")
+                }
+            }
         }
-        .padding(.horizontal, Page.gutter).padding(.bottom, 8).background(Page.bg)
+        .padding(.horizontal, Page.gutter).padding(.bottom, 4).background(Page.bg)
     }
+
+    /// A small pill button's face. A little room around it takes the tap too.
+    private func pill(_ title: String, icon: String? = nil, on: Bool = false) -> some View {
+        HStack(spacing: 6) {
+            if let icon { Image(systemName: icon).font(.footnote.weight(.semibold)) }
+            Text(title).lineLimit(1)
+        }
+        .font(.subheadline.weight(on ? .semibold : .regular))
+        .padding(.horizontal, 12).padding(.vertical, 6)
+        .controlSurface(Capsule(), on: on)
+        .frame(minHeight: 44).contentShape(Rectangle())
+    }
+
+    private var line: some View { Rectangle().fill(Page.divider).frame(height: 1) }
 
     private func actions(_ session: Session, active: WorkoutItem?, finished: Bool) -> some View {
         HStack(spacing: 10) {
             if let active {
                 PrimaryButton(title: "Done", icon: "checkmark") { toggle(active.set, ex: active.ex) }
-            } else if !finished {
+            } else if !finished && mode == .current {
                 PrimaryButton(title: "Add exercise", icon: "plus") { editing = .draft(session.dayId) }
             }
             PrimaryButton(title: "Finish", icon: "flag.checkered", muted: !finished) {
                 if finished && (session.saveExerciseIDs ?? []).isEmpty && session.saveOrder != true { finish(session) }
                 else { confirmFinish = true }
-            }.frame(maxWidth: finished ? .infinity : 128)
-        }.padding(.horizontal, Page.gutter).padding(.vertical, 10)
+            }.frame(maxWidth: finished || (active == nil && mode == .all) ? .infinity : 130)
+        }
+        .lineLimit(1).minimumScaleFactor(0.6)
+        .padding(.horizontal, Page.gutter).padding(.vertical, 10)
+        .overlay(alignment: .top) { line }
     }
 
     @ViewBuilder private func current(_ session: Session, pending: [WorkoutItem]) -> some View {
@@ -187,105 +234,110 @@ struct WorkoutView: View {
             let list = source.filter { $0.exerciseId == ex.id }.sorted { $0.setIndex < $1.setIndex }
             let index = list.firstIndex { $0.id == row.id } ?? 0
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack {
-                            Text("\(active.warmup ? "Warm-up" : "Set") \(index + 1) of \(list.count)")
-                                .font(.caption.bold()).tracking(0.8).textCase(.uppercase).foregroundStyle(Theme.lift)
-                                .padding(.horizontal, 12).padding(.vertical, 7)
-                                .background(Theme.lift.opacity(0.11), in: Capsule())
-                            Spacer(minLength: 8)
-                            if pending.contains(where: { $0.ex.id != active.ex.id }) {
-                                Button("Later", systemImage: "arrow.down.to.line") {
-                                    change("move to end") { $0.deferExercise(session.id, exerciseId: ex.id) }
-                                }
-                                .font(.subheadline.weight(.medium)).foregroundStyle(Page.secondary)
-                                .frame(minHeight: 44).accessibilityLabel("Later · move to end")
-                                .accessibilityHint("Moves this exercise to the end of this workout.")
+                VStack(alignment: .leading, spacing: 24) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Text(ex.name).font(.system(size: nameSize, weight: .bold)).foregroundStyle(Page.text)
+                                .fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
+                            Spacer(minLength: 0)
+                            // Machine taken: push this exercise to the end of today's workout.
+                            if pending.contains(where: { $0.ex.id != ex.id }) {
+                                Button { change("move to end") { $0.deferExercise(session.id, exerciseId: ex.id) } } label: { pill("Later") }
+                                    .buttonStyle(PressStyle()).accessibilityLabel("Later · move to end")
+                                    .accessibilityHint("Moves this exercise to the end of this workout.")
                             }
                         }
-                        Text(ex.name).font(.title.bold()).foregroundStyle(Page.text)
-                            .fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
-                        if let note = ex.note, !note.isEmpty { Text(note).foregroundStyle(Page.secondary) }
+                        if let note = ex.note, !note.isEmpty { Text(note).font(.subheadline).foregroundStyle(Page.secondary) }
+                        HStack(spacing: 10) {
+                            Text("\(active.warmup ? "Warm-up" : "Set") \(index + 1) of \(list.count)").foregroundStyle(Page.secondary)
+                                .lineLimit(1).layoutPriority(1)
+                            setDots(list, current: row.id, ex: ex)
+                            if active.warmup {
+                                Spacer(minLength: 0)
+                                Button { change("skip warm-ups") { $0.skipWarmups(session.id, exerciseId: ex.id) } } label: { pill("Skip warm-ups") }
+                                    .buttonStyle(PressStyle()).layoutPriority(1)
+                                    .accessibilityHint("Skips remaining warm-ups for this exercise only.")
+                            }
+                        }
+                    }
+                    VStack(alignment: .leading, spacing: 0) {
+                        if !active.warmup { coachRows(ex, setIndex: index) }
+                        PropertyRow(icon: "arrow.turn.down.right", label: "Next") {
+                            if let next = pending.dropFirst().first {
+                                let load = "\(next.set.weight.isEmpty ? "—" : next.set.weight) × \(bareReps(next.set.reps))"
+                                Text(next.ex.id == ex.id ? load : "\(next.ex.name) · \(load)")
+                            } else { Text("Last set") }
+                        }
                     }
                     VStack(spacing: 0) {
+                        line
                         values(row, ex: ex, reps: false)
-                        if let line = plateLine(row.weight, type: ex.effectiveLoadType) {
-                            Text("\(line) lb").font(.caption).foregroundStyle(Page.secondary).padding(.bottom, 6)
+                        if let plates = plateLine(row.weight, type: ex.effectiveLoadType) {
+                            Text("\(plates) lb").font(.caption).foregroundStyle(Page.secondary).padding(.bottom, 8)
                         }
-                        Divider()
+                        line
                         values(row, ex: ex, reps: true)
-                        if !active.warmup && index == 0 { Divider(); rirRow(row) }
+                        line
+                        if !active.warmup && index == 0 { rirRow(row); line }
                     }
-                    .padding(.horizontal, 16).padding(.vertical, 4).panel()
-
-                    VStack(alignment: .leading, spacing: 0) {
-                        if let next = pending.dropFirst().first {
-                            HStack(spacing: 12) {
-                                Image(systemName: "arrow.turn.down.right").foregroundStyle(Theme.lift)
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text(next.ex.id == ex.id
-                                         ? "Next · \(next.warmup ? "Warm-up" : "Set") \(next.set.setIndex + 1)"
-                                         : "Next · \(next.ex.name)")
-                                        .font(.subheadline).foregroundStyle(Page.secondary)
-                                    Text("\(next.set.weight) \(next.set.reps)").font(.headline.monospacedDigit())
-                                }
-                                Spacer(minLength: 0)
-                                if active.warmup {
-                                    Button("Skip warm-ups") {
-                                        change("skip warm-ups") { $0.skipWarmups(session.id, exerciseId: ex.id) }
-                                    }
-                                    .font(.subheadline.weight(.semibold)).frame(minHeight: 44)
-                                    .accessibilityHint("Skips remaining warm-ups for this exercise only.")
-                                }
-                            }.padding(.vertical, 12)
-                        } else { Text("Last set").foregroundStyle(Page.secondary).padding(.vertical, 12) }
-                        if !active.warmup {
-                            Divider()
-                            coachRows(ex, setIndex: index)
-                        }
-                    }.padding(.horizontal, 16).padding(.vertical, 4).panel()
-                    HStack(spacing: 12) {
-                        Button { addSet(session, ex) } label: {
-                            Label("Add set", systemImage: "plus").frame(maxWidth: .infinity, minHeight: 46)
-                        }
-                        .background(Page.fill, in: RoundedRectangle(cornerRadius: 14))
-                        Button { editing = .draft(session.dayId) } label: {
-                            Label("Add exercise", systemImage: "plus").frame(maxWidth: .infinity, minHeight: 46)
-                        }
-                        .background(Page.fill, in: RoundedRectangle(cornerRadius: 14))
-                    }.font(.subheadline.weight(.semibold)).tint(Page.text)
                 }
+                .padding(.horizontal, Page.gutter).padding(.vertical, 16)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, Page.gutter).padding(.top, 6).padding(.bottom, 18)
+                .id(row.id)
+                .transition(.asymmetric(insertion: .move(edge: .trailing).combined(with: .opacity),
+                                        removal: .move(edge: .leading).combined(with: .opacity)))
             }
-            .id(row.id).scrollDismissesKeyboard(.interactively)
+            .animation(.snappy(duration: 0.28), value: row.id)
+            .scrollDismissesKeyboard(.interactively)
         } else {
-            ContentUnavailableView {
-                Label(store.db.sets(of: session.id).isEmpty ? "No exercises yet" : "All sets done", systemImage: "checkmark.circle")
-            } description: {
-                Text("Review your sets in All or finish this workout.")
-            } actions: {
-                if !store.db.sets(of: session.id).isEmpty {
-                    Button("Add exercise") { editing = .draft(session.dayId) }
+            let empty = store.db.sets(of: session.id).isEmpty
+            VStack(alignment: .leading, spacing: 6) {
+                Text(empty ? "No exercises yet." : "All done.").font(.system(size: nameSize, weight: .bold)).foregroundStyle(Page.text)
+                Text(empty ? "Add one to start." : "Review your sets in All, or tap Finish.").foregroundStyle(Page.secondary)
+                if !empty {
+                    Button { editing = .draft(session.dayId) } label: { pill("Add exercise", icon: "plus") }
+                        .buttonStyle(PressStyle()).padding(.top, 8)
                 }
+            }
+            .padding(Page.gutter)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+    }
+
+    /// One dot per set: filled when done, ringed for the current one. Tap a done dot to undo it.
+    private func setDots(_ sets: [WorkoutSet], current: String, ex: Exercise) -> some View {
+        HStack(spacing: 0) {
+            ForEach(sets) { s in
+                Button { toggle(s, ex: ex) } label: {
+                    Circle().fill(s.isDone ? Page.text : Page.divider).frame(width: 8, height: 8)
+                        .overlay(Circle().stroke(Page.text, lineWidth: 1.5).frame(width: 13, height: 13).opacity(s.id == current ? 1 : 0))
+                        .frame(minWidth: 14, maxWidth: 24, minHeight: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).disabled(!s.isDone)
+                .accessibilityLabel(s.isDone ? "Undo set \(s.setIndex + 1)" : s.id == current ? "Current set" : "Set \(s.setIndex + 1)")
             }
         }
     }
 
     private func values(_ row: WorkoutSet, ex: Exercise, reps: Bool) -> some View {
         let type = ex.effectiveLoadType
-        let label = reps ? "Reps" : type.valueLabel(for: row.weight)
+        // "105 lb" shows as a big "105" with "lb" underneath.
+        let pounds = !reps && row.weight.hasSuffix(" lb")
+        let label = reps ? "Reps" : pounds ? "lb" : type.valueLabel(for: row.weight)
         let canStep = reps ? (bareReps(row.reps).isEmpty || Int(bareReps(row.reps)) != nil) : type != .free
         let simple = reps || type == .weight || type == .dumbbell
         let key = row.id + label
-        let value = reps ? bareReps(row.reps) : (simple ? DraftRow(.init(weight: row.weight, reps: row.reps), type: type).load : row.weight)
+        let value = reps ? bareReps(row.reps) : (simple ? DraftRow(.init(weight: row.weight, reps: row.reps), type: type).load : pounds ? String(row.weight.dropLast(3)) : row.weight)
         return HStack(spacing: 8) {
             stepButton(-1, label, enabled: canStep) { step(row, ex: ex, reps: reps, direction: -1) }
             VStack(spacing: 0) {
                 if simple {
                     TextField(value.isEmpty ? "0" : value, text: Binding(get: { input == key ? typed : value }, set: { text in
+                        // Closing the keypad sends the text once more, which would put back what Undo just reversed.
+                        guard text != typed else { return }
+                        let unchanged = typed.isEmpty && text == value // opening the keypad sends the old number
                         typed = text
+                        if unchanged { return }
                         guard let amount = Double(text.replacingOccurrences(of: ",", with: ".")),
                               amount >= 0, amount < 100000, !reps || Int(text) != nil else { return }
                         change(reps ? "reps" : "weight", merge: key) {
@@ -296,27 +348,28 @@ struct WorkoutView: View {
                     .focused($input, equals: key)
                     .onChange(of: input) { _, new in if new == key { typed = "" } }
                     .keyboardType(reps ? .numberPad : .decimalPad).multilineTextAlignment(.center)
+                    .background(Page.fill.opacity(input == key ? 1 : 0), in: RoundedRectangle(cornerRadius: Page.controlRadius, style: .continuous))
                     .accessibilityLabel(reps ? "Reps" : "Weight, \(label)").accessibilityValue(value)
                 } else {
                     Button { loadTarget = .init(row: row, ex: ex) } label: {
-                        Text(value.isEmpty ? "Enter" : value).frame(maxWidth: .infinity, minHeight: 44)
-                    }.buttonStyle(.plain).accessibilityLabel("Edit \(label), \(value)")
+                        Text(value.isEmpty ? "—" : value).lineLimit(1).foregroundStyle(Page.text)
+                            .frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
+                    }.buttonStyle(PressStyle()).accessibilityLabel("Edit \(label), \(value)")
                 }
-                Text(label).font(.subheadline.weight(.medium)).foregroundStyle(Page.secondary)
+                Text(label).font(.footnote).foregroundStyle(Page.secondary)
             }
             .font(.number(numeral, weight: .bold)).minimumScaleFactor(0.55)
             .frame(maxWidth: .infinity)
             stepButton(1, label, enabled: canStep) { step(row, ex: ex, reps: reps, direction: 1) }
-        }.padding(.vertical, 10)
+        }.padding(.vertical, 14)
     }
 
     @State private var typed = ""
 
     private func stepButton(_ direction: Int, _ label: String, enabled: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: direction < 0 ? "minus" : "plus").font(.title3.bold())
-                .frame(width: 52, height: 52).background(Page.raised, in: Circle())
-        }.buttonRepeatBehavior(.enabled).disabled(!enabled)
+            IconControl(systemName: direction < 0 ? "minus" : "plus", size: 52)
+        }.buttonStyle(PressStyle()).buttonRepeatBehavior(.enabled).disabled(!enabled)
         .accessibilityLabel("\(direction < 0 ? "Decrease" : "Increase") \(label)")
     }
 
@@ -328,7 +381,7 @@ struct WorkoutView: View {
             if let last = db.lastTime(for: ex, setIndex: setIndex, before: session.slotDate) {
                 PropertyRow(icon: "clock.arrow.circlepath", label: "Last time") { Text(last) }
             }
-            PropertyRow(icon: a.icon.replacingOccurrences(of: ".fill", with: ""), label: "Target") {
+            PropertyRow(icon: a.icon.replacingOccurrences(of: ".fill", with: ""), label: "Shoot for") {
                 Text(a.target(forSet: setIndex)).fontWeight(.semibold)
             }
             if let tip {
@@ -345,7 +398,7 @@ struct WorkoutView: View {
     private func rirRow(_ st: WorkoutSet) -> some View {
         let layout = size >= .xLarge ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
         return layout {
-            Text("Reps left").font(.subheadline).foregroundStyle(Page.secondary).frame(maxWidth: .infinity, alignment: .leading)
+            Text("Reps left").foregroundStyle(Page.secondary).frame(maxWidth: .infinity, alignment: .leading)
             HStack(spacing: 6) {
                 ForEach(0..<4, id: \.self) { n in
                     let on = st.rir == n
@@ -355,9 +408,8 @@ struct WorkoutView: View {
                     } label: {
                         Text(n == 3 ? "3+" : "\(n)")
                             .font(.subheadline.weight(on ? .semibold : .regular)).monospacedDigit()
-                            .foregroundStyle(on ? Theme.onLift : Page.text)
-                            .frame(minWidth: 44, minHeight: 36)
-                            .background(on ? Theme.lift : Page.raised, in: Capsule())
+                            .frame(minWidth: 44, minHeight: 32)
+                            .controlSurface(Capsule(), on: on)
                             .frame(minHeight: 44)
                             .contentShape(Rectangle())
                     }
@@ -374,56 +426,46 @@ struct WorkoutView: View {
         let list = store.db.sessionExercises(session)
         let items = store.db.workoutItems(session)
         return List {
-            Section {
-                ForEach(Array(list.enumerated()), id: \.element.id) { index, ex in
-                    let rows = items.filter { $0.ex.id == ex.id }
-                    let count = rows.filter { !$0.warmup }.count
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack {
-                            Text(String(format: "%02d", index + 1)).font(.subheadline.weight(.semibold).monospacedDigit())
-                                .foregroundStyle(Theme.lift).accessibilityHidden(true)
-                            Text(ex.name).font(.headline)
-                                .fixedSize(horizontal: false, vertical: true)
-                            Spacer(minLength: 0)
-                            options(ex, session: session, index: index, count: list.count,
-                                    logged: rows.contains { $0.set.isDone })
-                        }
-                        if session.saveExerciseIDs?.contains(ex.id) == true {
-                            Label("Saves to plan on finish", systemImage: "bookmark.fill")
-                                .font(.caption).foregroundStyle(Page.secondary)
-                        }
-                        let advice = CoachCache.shared.advice(store.db, for: ex, deload: session.deload ?? false, today: session.slotDate)
-                        Text("Target  ·  \(advice.target)").font(.subheadline).foregroundStyle(Page.secondary).padding(.bottom, 6)
+            ForEach(Array(list.enumerated()), id: \.element.id) { index, ex in
+                let rows = items.filter { $0.ex.id == ex.id }
+                let count = rows.filter { !$0.warmup }.count
+                let advice = CoachCache.shared.advice(store.db, for: ex, deload: session.deload ?? false, today: session.slotDate)
+                VStack(alignment: .leading, spacing: 0) {
+                    line.padding(.bottom, 12)
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(ex.name).font(.title3.bold()).foregroundStyle(Page.text)
+                            .fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
+                        Spacer(minLength: 0)
+                        options(ex, session: session, index: index, count: list.count,
+                                logged: rows.contains { $0.set.isDone })
+                            .padding(.trailing, -6) // line the circle up with the page edge
+                    }
+                    Text("Shoot for \(advice.target)").font(.subheadline).foregroundStyle(Page.secondary)
+                    if session.saveExerciseIDs?.contains(ex.id) == true {
+                        Label("Saves to plan on finish", systemImage: "bookmark.fill")
+                            .font(.caption).foregroundStyle(Page.secondary).padding(.top, 4)
+                    }
+                    VStack(spacing: 0) {
                         ForEach(rows, id: \.set.id) { item in
                             setRow(item, active: item.set.id == active, count: count)
                         }
-                        Button("Add set", systemImage: "plus") { addSet(session, ex) }
-                            .frame(minHeight: 44).accessibilityLabel("Add set to \(ex.name)")
-                    }
-                    .buttonStyle(.borderless)
-                    .listRowBackground(Page.fill)
-                    .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 4))
+                    }.padding(.vertical, 6)
+                    Button { addSet(session, ex) } label: { pill("Add set", icon: "plus") }
+                        .buttonStyle(PressStyle()).accessibilityLabel("Add set to \(ex.name)")
                 }
-                .onMove { move(session, from: $0, to: $1) }
-            } header: {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("This workout").eyebrow()
-                    Toggle("Save order to plan on finish", isOn: Binding(get: { session.saveOrder == true }, set: { value in
-                        change("save order") { db in
-                            if let i = db.sessions.firstIndex(where: { $0.id == session.id }) {
-                                db.sessions[i].saveOrder = value
-                                db.sessions[i].updatedAt = nowMs()
-                            }
-                        }
-                    })).textCase(nil).font(.subheadline).foregroundStyle(Page.text)
-                }
+                .padding(.bottom, 16)
+                .workoutRow()
             }
-            if !items.isEmpty && active == nil {
-                Button("Add exercise", systemImage: "plus") { editing = .draft(session.dayId) }
+            .onMove { move(session, from: $0, to: $1) }
+            VStack(alignment: .leading, spacing: 12) {
+                line
+                Button { editing = .draft(session.dayId) } label: { pill("Add exercise", icon: "plus") }
+                    .buttonStyle(PressStyle())
             }
+            .padding(.bottom, 16)
+            .workoutRow()
         }
-        .listRowSpacing(12)
-        .environment(\.editMode, .constant(.active))
+        .listStyle(.plain)
         .pageBackground()
     }
 
@@ -441,49 +483,82 @@ struct WorkoutView: View {
             Button(logged ? "Undo logged sets to remove" : "Remove from workout", systemImage: "trash", role: .destructive) {
                 removal = .exercise(ex)
             }.disabled(logged)
-        } label: { Image(systemName: "ellipsis").foregroundStyle(Page.secondary).frame(width: 44, height: 44) }
-        .accessibilityLabel("\(ex.name) options")
+        } label: { IconControl(systemName: "ellipsis", size: 32) }
+        .buttonStyle(PressStyle()).accessibilityLabel("\(ex.name) options")
     }
 
+    /// A to-do line: checkbox, set number, load and reps. Done sets are struck through.
     private func setRow(_ item: WorkoutItem, active: Bool, count: Int) -> some View {
         let st = item.set, ex = item.ex
         let number = st.setIndex + 1
         let label = "\(item.warmup ? "Warm-up" : "Set") \(number)"
-        let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
-        return layout {
+        let check = Group {
             Button { toggle(st, ex: ex) } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: st.isDone ? "checkmark.circle.fill" : "circle")
-                    Text(item.warmup ? "W\(number)" : "\(number)").font(.subheadline.weight(.medium))
-                }.frame(minWidth: 54, minHeight: 44)
-            }.tint(st.isDone || active ? Theme.lift : Page.secondary).accessibilityLabel(st.isDone ? "Undo \(label)" : "Complete \(label)")
+                HStack(spacing: 0) {
+                    Image(systemName: st.isDone ? "checkmark.square.fill" : "square").font(.title3)
+                        .foregroundStyle(st.isDone || active ? Page.text : Page.tertiary)
+                        .frame(minWidth: 36 * pt, alignment: .leading)
+                    Text(item.warmup ? "W\(number)" : "Set \(number)").lineLimit(1)
+                        .foregroundStyle(item.warmup ? Page.tertiary : Page.secondary)
+                        .frame(minWidth: 60 * pt, alignment: .leading)
+                }.frame(minHeight: 44).contentShape(Rectangle())
+            }.accessibilityLabel(st.isDone ? "Undo \(label)" : "Complete \(label)")
+        }
+        // Load takes the middle of the row and reps the right end, so both are easy to hit.
+        let values = Group {
             Button { loadTarget = .init(row: st, ex: ex) } label: {
-                Text(st.weight.isEmpty ? "Load" : st.weight).frame(maxWidth: .infinity, minHeight: 44)
+                Text(st.weight.isEmpty ? "—" : st.weight).font(.number(19 * pt)).lineLimit(1).minimumScaleFactor(0.7)
+                    .foregroundStyle(st.weight.isEmpty ? Page.secondary : Page.text)
+                    .strikethrough(st.isDone, color: Page.secondary)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
             }.accessibilityLabel("\(label) weight, \(st.weight)")
             Button { repsTarget = .init(row: st, ex: ex) } label: {
-                Text(st.reps.isEmpty ? "Reps" : "\(bareReps(st.reps)) reps").font(.subheadline).frame(minWidth: 58, minHeight: 44)
+                Text(st.reps.isEmpty ? "Reps" : st.reps).font(.number(17 * pt)).lineLimit(1)
+                    .foregroundStyle(Page.secondary)
+                    .strikethrough(st.isDone, color: Page.secondary)
+                    .frame(minWidth: 64, minHeight: 44, alignment: .trailing).contentShape(Rectangle())
             }.accessibilityLabel("\(label) reps, \(bareReps(st.reps))")
+        }
+        let menu = Group {
             if !item.warmup {
                 Menu {
                     if st.setIndex == 0 {
-                        Picker("Reps left", selection: Binding(get: { st.rir ?? -1 }, set: { n in
-                            change("reps left") { $0.setRIR(st.id, n < 0 ? nil : n) }
-                        })) {
-                            Text("Not set").tag(-1)
-                            ForEach(0..<4, id: \.self) { Text($0 == 3 ? "3+ left" : "\($0) left").tag($0) }
+                        Section("Reps left") {
+                            Picker("Reps left", selection: Binding(get: { st.rir ?? -1 }, set: { n in
+                                change("reps left") { $0.setRIR(st.id, n < 0 ? nil : n) }
+                            })) {
+                                Text("Not set").tag(-1)
+                                ForEach(0..<4, id: \.self) { Text($0 == 3 ? "3+ left" : "\($0) left").tag($0) }
+                            }
                         }
                     }
                     Button(st.isDone ? "Undo completion to remove" : "Remove set", systemImage: "minus.circle", role: .destructive) {
                         removal = .set(st)
                     }.disabled(st.isDone || count == 1)
-                } label: { Image(systemName: "ellipsis").frame(width: 44, height: 44) }
+                } label: {
+                    Image(systemName: "ellipsis").font(.footnote.weight(.semibold)).foregroundStyle(Page.secondary)
+                        .frame(width: 32, height: 44).padding(.leading, 12).contentShape(Rectangle())
+                }
                 .accessibilityLabel("\(ex.name) set \(number) options")
-            } else if !size.isAccessibilitySize {
+            } else {
                 Color.clear.frame(width: 44, height: 1).accessibilityHidden(true)
             }
         }
-        .font(.body.monospacedDigit()).tint(st.isDone ? Page.secondary : Page.text)
-        .background(active ? Theme.lift.opacity(0.11) : Color.clear, in: RoundedRectangle(cornerRadius: 12))
+        return Group {
+            if size.isAccessibilitySize {
+                VStack(spacing: 0) {
+                    HStack(spacing: 0) { check; Spacer(minLength: 0); menu }
+                    HStack(spacing: 0) { values }
+                }
+            } else {
+                HStack(spacing: 0) { check; values; menu }
+            }
+        }
+        .buttonStyle(PressStyle())
+        .opacity(st.isDone ? 0.6 : 1)
+        .background {
+            if active { RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Page.fill).padding(.horizontal, -8) }
+        }
     }
 
     private func move(_ session: Session, from: IndexSet, to: Int) {
@@ -530,6 +605,14 @@ struct WorkoutView: View {
         store.flush()
         nav.completed = (session.id, session.dayNameSnapshot ?? "Workout")
         dismiss()
+    }
+}
+
+private extension View {
+    /// A bare, page-colored list row lined up with the rest of the workout screen.
+    func workoutRow() -> some View {
+        listRowBackground(Page.bg).listRowSeparator(.hidden)
+            .listRowInsets(EdgeInsets(top: 0, leading: Page.gutter, bottom: 0, trailing: Page.gutter))
     }
 }
 

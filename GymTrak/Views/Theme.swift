@@ -13,14 +13,13 @@ final class Appearance {
         let hex: UInt32
     }
 
-    /// Existing color choices are preserved.
     static let presets: [Preset] = [
         .init(id: "matte", name: "Matte", hex: 0xE8E8EA),
         .init(id: "green", name: "Green", hex: 0x34C759),
         .init(id: "blue", name: "Blue", hex: 0x0A84FF),
         .init(id: "purple", name: "Purple", hex: 0xBF5AF2),
         .init(id: "pink", name: "Pink", hex: 0xFF375F),
-        .init(id: "mint", name: "Mint", hex: 0x7BE4C5),
+        .init(id: "red", name: "Red", hex: 0xFF453A),
         .init(id: "orange", name: "Orange", hex: 0xFF9F0A),
         .init(id: "gold", name: "Gold", hex: 0xD4AF37),
     ]
@@ -33,8 +32,9 @@ final class Appearance {
 
     private init() {
         let d = UserDefaults.standard
-        let previous = d.string(forKey: "gt_accent")
-        accentID = previous == "red" ? "mint" : previous ?? "mint"
+        let saved = d.string(forKey: "gt_accent") ?? "matte"
+        // An id that no longer exists (like the short-lived "mint") falls back to matte.
+        accentID = saved == "custom" || Self.presets.contains { $0.id == saved } ? saved : "matte"
         customHex = UInt32(d.integer(forKey: "gt_accent_custom") == 0 ? 0x34C759 : d.integer(forKey: "gt_accent_custom"))
         matteBackground = d.object(forKey: "gt_matte") as? Bool ?? true
     }
@@ -62,15 +62,14 @@ enum Theme {
         return Color(light: light.hexValue, dark: dark.hexValue)
     }
     /// Text/icons drawn on top of an accent fill.
-    static var onLift: Color { Color(light: 0xFFFFFF, dark: 0x101113) }
-    /// Runs have a separate calendar color.
+    static var onLift: Color { Color(light: 0xFFFFFF, dark: 0x191919) }
+    /// Runs stay blue so they never look like lifts, unless blue is the accent.
     static var run: Color { Appearance.shared.accentID == "blue" ? .cyan : .blue }
+    /// Switches: matte's off-white would hide the white knob, so it uses the original green.
+    static var toggle: Color { Appearance.shared.accentID == "matte" ? .green : lift }
     static let warning = Color.orange
-    /// Dark launch background.
-    static var backdrop: LinearGradient {
-        LinearGradient(colors: [Page.fill, Page.bg],
-                       startPoint: .top, endPoint: .bottom)
-    }
+    /// Launch background, always dark.
+    static let backdrop = Color(hex: 0x191919)
 }
 
 extension Color {
@@ -101,11 +100,12 @@ extension Color {
 
     func contrasting(withDark: Bool) -> Color {
         let level = luminance
-        if withDark ? level >= 0.34 : level <= 0.14 { return self }
+        if withDark ? level >= 0.26 : level <= 0.14 { return self }
         var result = self
-        for _ in 0..<10 {
-            result = result.mix(with: withDark ? .white : .black, by: 0.2)
-            if withDark ? result.luminance >= 0.34 : result.luminance <= 0.14 { break }
+        // Small steps, so a color moves only as far as it has to.
+        for _ in 0..<60 {
+            result = result.mix(with: withDark ? .white : .black, by: 0.05)
+            if withDark ? result.luminance >= 0.26 : result.luminance <= 0.14 { break }
         }
         return result
     }
@@ -133,16 +133,21 @@ struct IconBadge: View {
 
 // MARK: - Page
 
+/// Flat page, warm gray text, hairline dividers. Light and dark.
 enum Page {
-    static let bg = Color(light: 0xFFFFFF, dark: 0x101113)
-    static let text = Color(light: 0x37352F, dark: 0xF5F5F7)
-    static let secondary = Color(light: 0x595A61, dark: 0xC3C4CA)
-    static let tertiary = Color(light: 0x62636A, dark: 0xAAABB3)
-    static let divider = Color(light: 0xE9E9E7, dark: 0x393A40)
-    static let fill = Color(light: 0xF1F1F4, dark: 0x1D1F23)
-    static let raised = Color(light: 0xE5E7EB, dark: 0x2C2F35)
+    static let bg = Color(light: 0xFFFFFF, dark: 0x191919)
+    static let text = Color(light: 0x37352F, dark: 0xD3D3D3)
+    static let secondary = Color(light: 0x787774, dark: 0x9B9A97)
+    static let tertiary = Color(light: 0x9A9A96, dark: 0x757575)
+    static let divider = Color(light: 0xE9E9E7, dark: 0x2F2F2F)
+    /// Cards and list rows.
+    static let fill = Color(light: 0xF1F1EF, dark: 0x252525)
+    /// Buttons. Nothing else uses it, so anything this color can be tapped.
+    static let control = Color(light: 0xE1E0DC, dark: 0x3A3A39)
     static let gutter: CGFloat = 20
-    static let radius: CGFloat = 20
+    /// Matches the corners iOS gives grouped lists.
+    static let radius: CGFloat = 26
+    static let controlRadius: CGFloat = 12
 }
 
 extension Color {
@@ -205,16 +210,13 @@ struct PageSection<Content: View, Trailing: View>: View {
 struct Metric: View {
     let title: String
     let value: String
-    let icon: String
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Image(systemName: icon).font(.body.weight(.medium)).foregroundStyle(Theme.lift)
-                .frame(height: 20).accessibilityHidden(true)
-            Text(value).font(.title3.bold().monospacedDigit()).foregroundStyle(Page.text)
-                .lineLimit(1).minimumScaleFactor(0.7)
-            Text(title).font(.caption.weight(.medium)).foregroundStyle(Page.secondary)
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.subheadline).foregroundStyle(Page.secondary)
+            Text(value).font(.title3.weight(.semibold).monospacedDigit()).foregroundStyle(Page.text)
         }
+        .lineLimit(1).minimumScaleFactor(0.7)
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .ignore).accessibilityLabel(title).accessibilityValue(value)
     }
@@ -225,60 +227,133 @@ struct MetricStrip<Content: View>: View {
     @ViewBuilder var content: Content
     var body: some View {
         let layout = size >= .xxLarge ? AnyLayout(VStackLayout(alignment: .leading, spacing: 16)) : AnyLayout(HStackLayout(spacing: 12))
-        layout { content }.padding(16).panel()
+        layout { content }.padding(.horizontal, 20).padding(.vertical, 16).panel()
     }
 }
 
 extension View {
     func panel() -> some View {
         background(Page.fill, in: RoundedRectangle(cornerRadius: Page.radius, style: .continuous))
-            .overlay { RoundedRectangle(cornerRadius: Page.radius, style: .continuous)
-                .strokeBorder(Page.text.opacity(0.055), lineWidth: 1).allowsHitTesting(false) }
-    }
-
-    func eyebrow() -> some View {
-        font(.caption.weight(.semibold)).tracking(1.1).textCase(.uppercase).foregroundStyle(Page.secondary)
     }
 
     func fieldSurface(active: Bool) -> some View {
         padding(.horizontal, 10).frame(maxWidth: .infinity, minHeight: 44)
-            .background(Page.bg, in: RoundedRectangle(cornerRadius: 12))
-            .overlay { RoundedRectangle(cornerRadius: 12)
+            .background(Page.bg, in: RoundedRectangle(cornerRadius: Page.controlRadius, style: .continuous))
+            .overlay { RoundedRectangle(cornerRadius: Page.controlRadius, style: .continuous)
                 .strokeBorder(active ? Theme.lift : Page.divider, lineWidth: active ? 1.5 : 1)
                 .allowsHitTesting(false) }
     }
 }
 
-/// The one strong button on a page: text-colored fill.
+// MARK: - Buttons
+
+extension View {
+    /// The look every button shares: a lighter fill with a hairline edge. `on` fills it with the accent.
+    /// Use it directly on a Menu's label; plain buttons get it from `ControlButtonStyle`.
+    func controlSurface(_ shape: some InsettableShape = RoundedRectangle(cornerRadius: Page.controlRadius, style: .continuous),
+                        on: Bool = false) -> some View {
+        foregroundStyle(on ? Theme.onLift : Page.text)
+            .background(on ? Theme.lift : Page.control, in: shape)
+            .overlay { shape.strokeBorder(Page.text.opacity(on ? 0 : 0.12), lineWidth: 1).allowsHitTesting(false) }
+    }
+}
+
+/// A button with words on it.
+struct ControlButtonStyle: ButtonStyle {
+    /// Stretch to the full width.
+    var wide = false
+    /// Accent fill, for the main action.
+    var prominent = false
+    /// Shorter, for the end of a list row. The tap area stays 44 pt.
+    var compact = false
+    @Environment(\.isEnabled) private var enabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .labelStyle(ControlLabelStyle())
+            .font(.subheadline.weight(.semibold))
+            .lineLimit(1).minimumScaleFactor(0.8)
+            .padding(.horizontal, 14)
+            .frame(maxWidth: wide ? .infinity : nil, minHeight: compact ? 36 : 44)
+            .controlSurface(on: prominent)
+            .opacity(!enabled ? 0.4 : configuration.isPressed ? 0.6 : 1)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+    }
+}
+
+/// Icon and title side by side at one gap. Lists otherwise push the two far apart.
+private struct ControlLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 8) { configuration.icon; configuration.title }
+    }
+}
+
+/// A round icon button's face, for Buttons (with `.plain`) and Menu labels alike.
+struct IconControl: View {
+    let systemName: String
+    var size: CGFloat = 36
+    @Environment(\.isEnabled) private var enabled
+
+    var body: some View {
+        Image(systemName: systemName)
+            .font(.system(size: size * 0.42, weight: .semibold))
+            .frame(width: size, height: size)
+            .controlSurface(Circle())
+            .opacity(enabled ? 1 : 0.4)
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
+    }
+}
+
+/// Small print under a list section.
+struct Footnote: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+    var body: some View { Text(text).foregroundStyle(Page.secondary) }
+}
+
+/// The main button on a page. `muted` is its quieter partner.
 struct PrimaryButton: View {
     let title: String
     let icon: String
     var muted = false
     let action: () -> Void
-    @Environment(\.isEnabled) private var enabled
+
     var body: some View {
-        Button(action: action) {
-            Label(title, systemImage: icon)
-                .font(.headline)
-                .frame(maxWidth: .infinity, minHeight: 50).padding(.horizontal, 8).padding(.vertical, 2)
-                .foregroundStyle(muted ? Page.text : Theme.onLift)
-                .background(muted ? Page.fill : Theme.lift, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        }
-        .buttonStyle(PrimaryPressStyle())
-        .opacity(enabled ? 1 : 0.45)
+        Button(action: action) { PrimaryLabel(title: title, icon: icon, muted: muted) }
+            .buttonStyle(PressStyle())
     }
 }
 
-private struct PrimaryPressStyle: ButtonStyle {
+/// PrimaryButton's face, shared with menus.
+struct PrimaryLabel: View {
+    let title: String
+    let icon: String
+    var muted = false
+    @Environment(\.isEnabled) private var enabled
+
+    var body: some View {
+        Label(title, systemImage: icon)
+            .labelStyle(ControlLabelStyle())
+            .font(.headline)
+            .padding(.horizontal, 12)
+            .frame(maxWidth: .infinity, minHeight: 52)
+            .controlSurface(RoundedRectangle(cornerRadius: 14, style: .continuous), on: !muted)
+            .opacity(enabled ? 1 : 0.4)
+    }
+}
+
+struct PressStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.opacity(configuration.isPressed ? 0.7 : 1)
+        configuration.label.opacity(configuration.isPressed ? 0.6 : 1)
     }
 }
 
 extension View {
     /// Flat page background for lists and forms.
     func pageBackground() -> some View {
-        scrollContentBackground(.hidden).background(Page.bg)
+        scrollContentBackground(.hidden).background(Page.bg).foregroundStyle(Page.text, Page.secondary)
     }
 }
 
@@ -286,6 +361,24 @@ extension Font {
     /// Big rounded numbers for loads, reps and timers.
     static func number(_ size: CGFloat, weight: Font.Weight = .semibold) -> Font {
         .system(size: size, weight: weight, design: .rounded).monospacedDigit()
+    }
+}
+
+extension View {
+    /// Puts a tab's title in the top-left of the bar, level with its buttons, so every tab starts at the same height.
+    func topLeftTitle(_ title: String) -> some View {
+        navigationTitle(title)                      // still used for the back button
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar(removing: .title)
+            .toolbarBackground(Page.bg, for: .navigationBar)
+            .toolbarBackgroundVisibility(.visible, for: .navigationBar)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Text(title).font(.system(size: 34, weight: .bold)).foregroundStyle(Page.text)
+                        .lineLimit(1).fixedSize().padding(.leading, -4).accessibilityAddTraits(.isHeader)
+                }
+                .sharedBackgroundVisibility(.hidden)
+            }
     }
 }
 

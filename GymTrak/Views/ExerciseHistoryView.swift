@@ -21,6 +21,7 @@ struct ExerciseHistoryView: View {
                 ContentUnavailableView("No history yet", systemImage: "chart.line.uptrend.xyaxis", description: Text("Finish a workout with a logged set to see it here."))
             } else {
                 List {
+                    Group {
                     if points.count >= 2 {
                         Section {
                             Chart(points) { p in
@@ -46,6 +47,7 @@ struct ExerciseHistoryView: View {
                             row(p)
                         }
                     }
+                    }.listRowBackground(Page.fill)
                 }
             }
         }
@@ -124,6 +126,7 @@ struct TrendBrowser: View {
                         Text(store.db.day(ex.dayId)?.name ?? "Past workout").font(.caption).foregroundStyle(Page.secondary)
                     }
                 }
+                .listRowBackground(Page.fill)
             }
             .overlay { if results.isEmpty { ContentUnavailableView.search(text: query) } }
             .pageBackground()

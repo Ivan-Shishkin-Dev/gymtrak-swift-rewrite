@@ -36,7 +36,7 @@ enum WeekEditorView {
     @MainActor @ViewBuilder
     static func slotSection(dow: Dow, index i: Int, draft: Binding<ProgramWeek?>, days: [Day]) -> some View {
         let slot = draft.wrappedValue!.slots[i]
-        Section(dow.label) {
+        Section(dow.label) { Group {
             Picker("Lift", selection: Binding(get: { slot.liftDayId }, set: { draft.wrappedValue!.slots[i].liftDayId = $0 })) {
                 Text("None").tag(Int?.none)
                 ForEach(days) { Text($0.name).tag(Int?.some($0.id)) }
@@ -55,10 +55,10 @@ enum WeekEditorView {
                     ForEach(RunLabel.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }
                 Stepper(value: Binding(get: { run.durationMin }, set: { draft.wrappedValue!.slots[i].run?.durationMin = $0 }), in: 5...180, step: 5) {
-                    LabeledContent("Starting Length", value: "\(run.durationMin) min")
+                    LabeledContent("Starting length", value: "\(run.durationMin) min")
                 }
                 Toggle("Strides", isOn: Binding(get: { run.strides }, set: { draft.wrappedValue!.slots[i].run?.strides = $0 }))
             }
-        }
+        }.listRowBackground(Page.fill) }
     }
 }

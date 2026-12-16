@@ -26,8 +26,8 @@ struct TodayView: View {
             .background(Page.bg)
             .navigationTitle("Today")
             .toolbar(.hidden, for: .navigationBar)
-            .navigationDestination(for: String.self) { DayScreen(date: $0) }
-            .navigationDestination(for: SessionRef.self) { SessionDetailView(sessionId: $0.id) }
+            .navigationDestination(for: String.self) { DayScreen(date: $0).clearsDock() }
+            .navigationDestination(for: SessionRef.self) { SessionDetailView(sessionId: $0.id).clearsDock() }
         }
     }
 
@@ -66,68 +66,55 @@ struct TodayView: View {
         let today = connections.activity[todayKey]
 
         VStack(alignment: .leading, spacing: 16) {
-            VStack(alignment: .leading, spacing: 16) {
-                NavigationLink(value: todayKey) {
-                    VStack(alignment: .leading, spacing: 12) {
-                        HStack {
-                            Label("Today's plan", systemImage: "dumbbell.fill").eyebrow()
-                            Spacer()
-                            Image(systemName: "chevron.right").font(.footnote.bold()).foregroundStyle(Page.tertiary)
-                        }
-                        if let liftDay {
-                            VStack(alignment: .leading, spacing: 4) {
-                                let exercises = db.exercises(of: liftDay.id)
-                                HStack {
-                                    Text(liftDay.name).font(.title.bold())
-                                    if db.doneDates.contains(todayKey) { Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.lift) }
+            PageSection("Today's plan") {
+                VStack(alignment: .leading, spacing: 16) {
+                    NavigationLink(value: todayKey) {
+                        HStack(spacing: 12) {
+                            VStack(alignment: .leading, spacing: 12) {
+                                if let liftDay {
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        let exercises = db.exercises(of: liftDay.id)
+                                        HStack {
+                                            Text(liftDay.name).font(.title.bold())
+                                            if db.doneDates.contains(todayKey) { Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.lift) }
+                                        }
+                                        Text("\(exercises.count) \(exercises.count == 1 ? "exercise" : "exercises") · \(exercises.reduce(0) { $0 + $1.rows.count }) sets")
+                                            .font(.subheadline).foregroundStyle(Page.secondary)
+                                    }
+                                } else if slot?.run == nil {
+                                    Text("Rest day").font(.title.bold())
                                 }
-                                Text("\(exercises.count) \(exercises.count == 1 ? "exercise" : "exercises")  ·  \(exercises.reduce(0) { $0 + $1.rows.count }) sets")
-                                    .font(.subheadline).foregroundStyle(Page.secondary)
+                                if let run = slot?.run {
+                                    Label("\(run.label.rawValue) · \(run.durationMin) min",
+                                          systemImage: connections.runDates.contains(todayKey) ? "checkmark.circle.fill" : "figure.run")
+                                        .font(liftDay == nil ? .title2.bold() : .subheadline.weight(.medium))
+                                }
+                                if db.openLift() != nil, db.nextSet() == nil {
+                                    Text("All sets done. Resume to finish.").foregroundStyle(Page.secondary)
+                                }
                             }
-                        } else if slot?.run == nil {
-                            Text("Rest day").font(.title.bold())
-                        }
-                        if let run = slot?.run {
-                            Label("\(run.label.rawValue)  ·  \(run.durationMin) min",
-                                  systemImage: connections.runDates.contains(todayKey) ? "checkmark.circle.fill" : "figure.run")
-                                .font(liftDay == nil ? .title2.bold() : .subheadline.weight(.medium))
-                        }
-                        if let next = db.nextSet() {
-                            Label("Next · \(next.exercise) \(next.load)", systemImage: "arrow.turn.down.right")
-                                .font(.subheadline).foregroundStyle(Page.secondary)
-                        } else if db.openLift() != nil {
-                            Text("All sets done. Resume to finish.").foregroundStyle(Page.secondary)
-                        } else if let liftDay, let first = db.exercises(of: liftDay.id).first, !db.doneDates.contains(todayKey) {
-                            Label("First · \(first.name)", systemImage: "arrow.turn.down.right")
-                                .font(.subheadline).foregroundStyle(Page.secondary)
-                        }
-                    }.foregroundStyle(Page.text).contentShape(Rectangle())
+                            Spacer(minLength: 0)
+                            Image(systemName: "chevron.right").font(.footnote.bold()).foregroundStyle(Page.tertiary)
+                        }.foregroundStyle(Page.text).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    if db.openLift() == nil {
+                        if let liftDay { StartButton(day: liftDay, date: todayKey) } else { noSchedule }
+                    }
                 }
-                .buttonStyle(.plain)
-                if db.openLift() == nil {
-                    if let liftDay { StartButton(day: liftDay, date: todayKey) } else { noSchedule }
-                }
+                .padding(20).panel()
             }
-            .padding(18).panel()
 
             if connections.healthConnected {
                 MetricStrip {
-                    Metric(title: "Steps", value: today.map { $0.steps.formatted() } ?? "—", icon: "shoeprints.fill")
-                    Metric(title: "Calories", value: today.map { "\(Int($0.calories.rounded()))" } ?? "—", icon: "flame")
-                    Metric(title: "Sleep", value: connections.sleepMinutes[todayKey].map(fmtSleep) ?? "—", icon: "bed.double")
+                    Metric(title: "Steps", value: today.map { $0.steps.formatted() } ?? "—")
+                    Metric(title: "Calories", value: today.map { "\(Int($0.calories.rounded()))" } ?? "—")
+                    Metric(title: "Sleep", value: connections.sleepMinutes[todayKey].map(fmtSleep) ?? "—")
                 }
             } else if connections.healthAvailable {
-                Button {
+                Button("Connect Apple Health", systemImage: "heart") {
                     Task { await connections.connectHealth() }
-                } label: {
-                    HStack {
-                        Label("Connect Apple Health", systemImage: "heart")
-                        Spacer()
-                        Image(systemName: "chevron.right").font(.footnote.bold())
-                    }
-                    .foregroundStyle(Page.secondary).frame(minHeight: 52)
-                    .padding(.horizontal, 16).panel()
-                }.buttonStyle(.plain)
+                }.buttonStyle(ControlButtonStyle(wide: true))
             }
         }
     }
@@ -145,10 +132,8 @@ struct TodayView: View {
                         }
                     }
                 } label: {
-                    Label("Start Workout", systemImage: "play.fill").font(.headline)
-                        .frame(maxWidth: .infinity, minHeight: 48).foregroundStyle(Theme.onLift)
-                        .background(Theme.lift, in: RoundedRectangle(cornerRadius: 10))
-                }
+                    PrimaryLabel(title: "Start workout", icon: "play.fill")
+                }.buttonStyle(PressStyle())
             }
         }
     }
@@ -180,8 +165,9 @@ struct HistoryRow: View {
             }
             Spacer(minLength: 4)
             Text(DateKey.label(entry.date, "MMM d")).font(.subheadline).foregroundStyle(Page.secondary)
+            Image(systemName: "chevron.right").font(.footnote.bold()).foregroundStyle(Page.tertiary)
         }
-        .padding(.vertical, 8)
+        .padding(.vertical, 12)
         .contentShape(Rectangle())
     }
 }
@@ -201,7 +187,7 @@ struct DayScreen: View {
         let liftDay = db.day(slot?.liftDayId)
         let exercises = liftDay.map { db.exercises(of: $0.id) } ?? []
         let done = db.doneDates.union(connections.runDates).contains(date)
-        let title = liftDay?.name ?? slot?.run?.label.rawValue ?? "Rest Day"
+        let title = liftDay?.name ?? slot?.run?.label.rawValue ?? "Rest day"
 
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
@@ -262,7 +248,7 @@ struct DayScreen: View {
                 }
             }
             .padding(.horizontal, 20)
-            .padding(.bottom, 60)
+            .padding(.bottom, 24)
         }
         .background(Page.bg)
         .navigationTitle(title)
@@ -287,7 +273,7 @@ struct StartButton: View {
         let open = db.openLift()
         let isOpen = open?.dayId == day.id && open?.slotDate == date
         let done = db.sessions.contains { $0.slotDate == date && $0.finishedAt != nil && !$0.isDeleted && !$0.isRun && $0.dayId == day.id }
-        PrimaryButton(title: isOpen ? "Resume" : done ? "Do Again" : "Start Workout",
+        PrimaryButton(title: isOpen ? "Resume" : done ? "Do again" : "Start workout",
                       icon: isOpen ? "arrow.uturn.forward" : "play.fill",
                       muted: done && !isOpen) {
             if isOpen { nav.showWorkout = true }
@@ -295,7 +281,7 @@ struct StartButton: View {
             else { proceed() }
         }
         .confirmationDialog("Discard other workout?", isPresented: $confirmDiscard, titleVisibility: .visible) {
-            Button("Discard and Start", role: .destructive) { rest.stop(); proceed(replacing: true) }
+            Button("Discard and start", role: .destructive) { rest.stop(); proceed(replacing: true) }
         }
     }
 
@@ -327,17 +313,15 @@ struct RunCoachRow: View {
     }
 }
 
-/// A small gray capsule for a short label, like a weekday or "Zone 2".
+/// A short quiet label, like "Zone 2" or "Finished". Plain text: only buttons get a filled shape.
 struct Tag: View {
     let text: String
     var tint: Color? = nil
 
     var body: some View {
         Text(text)
-            .font(.caption.weight(.medium))
-            .foregroundStyle(tint ?? Page.text)
-            .padding(.horizontal, 8).padding(.vertical, 3)
-            .background(tint.map { $0.opacity(0.16) } ?? Page.fill, in: Capsule())
+            .font(.subheadline.weight(.medium))
+            .foregroundStyle(tint ?? Page.secondary)
     }
 }
 
@@ -352,9 +336,9 @@ extension LiftOutcome {
 
     var color: Color {
         switch self {
-        case .finished: Color(light: 0x2DA44E, dark: 0x7BE4C5)
+        case .finished: Color(light: 0x2DA44E, dark: 0x3FB950)
         case .almost: Color(light: 0xBF8700, dark: 0xE3B341)
-        case .skipped: Page.secondary
+        case .skipped: Color(light: 0xCF222E, dark: 0xF85149)
         }
     }
 }
@@ -389,19 +373,23 @@ struct TrackRecord: View {
                 // Arrows only show when there's a month to go to.
                 let canBack = focus == nil && monthKey > earliest
                 let canForward = focus == nil && monthOffset < 0
-                Button { monthOffset -= 1 } label: { Image(systemName: "chevron.left").frame(width: 44, height: 44).contentShape(Rectangle()) }
-                    .disabled(!canBack).opacity(canBack ? 1 : 0)
-                    .accessibilityLabel("Previous month")
+                if focus == nil {
+                    Button { monthOffset -= 1 } label: { IconControl(systemName: "chevron.left") }
+                        .disabled(!canBack).opacity(canBack ? 1 : 0)
+                        .accessibilityLabel("Previous month")
+                }
                 Spacer()
                 Text(DateKey.label(DateKey.key(month), "MMMM yyyy")).font(.subheadline.weight(.semibold)).foregroundStyle(Page.text)
                 Spacer()
-                Button { monthOffset += 1 } label: { Image(systemName: "chevron.right").frame(width: 44, height: 44).contentShape(Rectangle()) }
-                    .disabled(!canForward).opacity(canForward ? 1 : 0)
-                    .accessibilityLabel("Next month")
+                if focus == nil {
+                    Button { monthOffset += 1 } label: { IconControl(systemName: "chevron.right") }
+                        .disabled(!canForward).opacity(canForward ? 1 : 0)
+                        .accessibilityLabel("Next month")
+                }
             }
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(Page.secondary)
-            .buttonStyle(.plain)
+            .buttonStyle(PressStyle())
+            .padding(.horizontal, -4)               // the circles line up with the grid, not their tap areas
+            .padding(.bottom, focus == nil ? 4 : 8)
 
             Grid(horizontalSpacing: 6, verticalSpacing: 6) {
                 GridRow {
@@ -415,7 +403,7 @@ struct TrackRecord: View {
                         ForEach(week, id: \.self) { key in
                             cell(key, inMonth: key.hasPrefix(monthKey) || focus?.contains(key) == true,
                                  day: byDate[key], isToday: key == todayKey)
-                                .opacity(focus.map { $0.contains(key) ? 1 : 0.78 } ?? 1)
+                                .opacity(focus.map { $0.contains(key) ? 1 : 0.45 } ?? 1)
                         }
                     }
                 }
@@ -435,8 +423,8 @@ struct TrackRecord: View {
             .overlay {
                 if inMonth, let day {
                     HStack(spacing: 0) {
-                        if let m = day.lift { Rectangle().fill(DayColor.lift.opacity(m == .done ? 1 : 0.20)) }
-                        if let m = day.run { Rectangle().fill(DayColor.run.opacity(m == .done ? 1 : 0.20)) }
+                        if let m = day.lift { Rectangle().fill(DayColor.lift.opacity(m == .done ? 1 : 0.3)) }
+                        if let m = day.run { Rectangle().fill(DayColor.run.opacity(m == .done ? 1 : 0.3)) }
                     }
                     .clipShape(shape)
                 }
@@ -510,8 +498,8 @@ struct TrackRecord: View {
 
 /// Calendar colors for each kind of training.
 enum DayColor {
-    static let lift = Color(light: 0x2DA44E, dark: 0x7BE4C5)
-    static let run = Color(light: 0x0969DA, dark: 0x8FB5F7)
+    static let lift = Color(light: 0x2DA44E, dark: 0x3FB950)
+    static let run = Color(light: 0x0969DA, dark: 0x58A6FF)
 }
 
 /// The calendar's key: lift, run, rest.

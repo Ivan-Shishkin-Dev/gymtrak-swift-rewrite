@@ -43,6 +43,8 @@ struct LoadingView: View {
                 .monospacedDigit()
             }
         }
+        // The backdrop is always dark, so the accent is too.
+        .environment(\.colorScheme, .dark)
         .task { await animate() }
     }
 

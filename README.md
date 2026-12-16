@@ -6,7 +6,7 @@ A personal lifting and running tracker for iPhone, written in SwiftUI. It's the 
 
 | Screen | What's on it |
 | --- | --- |
-| **Today** | Greeting and date. Today's Lift and Run tiles, Start Workout, Steps, Calories and Sleep from Apple Health. Adherence calendar. |
+| **Today** | Greeting and date. Today's Lift and Run tiles, Start workout, Steps, Calories and Sleep from Apple Health. Adherence calendar. |
 | **Workout** | The live workout. One set at a time with big − / + controls, or every exercise in a list. Rest timer, coach targets, PRs. |
 | **History** | One Monday–Sunday week at a time, lit up on a month calendar (tap a day to jump to its week): workouts, runs, miles, average workout time, and each finished session. |
 | **Plan** | Lift days and their exercises (the source of truth for weights), plus the weekly schedule of lifts and runs. |
@@ -16,9 +16,9 @@ A personal lifting and running tracker for iPhone, written in SwiftUI. It's the 
 
 Open **Plan**, choose a day and tap an exercise name or **Add exercise**. The form keeps all changes local until **Save**. Use the menu on a set to duplicate or remove it. Drag a handle to change order, or choose **Move up** or **Move down** from the exercise menu.
 
-During a workout, tap a number to type or use the step buttons. **Later** moves the exercise to the end. **All** lets you add, edit and reorder exercises. Undo reverses recent changes while the workout screen is open. Minimize to resume later.
+During a workout, tap a number to type or use the step buttons. **Later** moves the exercise to the end. **All** lets you add and edit exercises, and hold one to drag it into a new order. Undo reverses recent changes while the workout screen is open. Minimize to resume later.
 
-The workout has its own exercise list. Changes stay in this session by default. Select **Save to plan** for individual exercises or enable **Save order to plan on finish**. Finish copies the selected exercises with completed loads and the remaining prescribed sets. Removing an exercise during a workout never deletes it from the plan. Discard cancels pending saves. **Undo Finish** reopens your logged sets and reverses the plan changes.
+The workout has its own exercise list. Changes stay in this session by default. Select **Save to plan** for individual exercises or turn on **Save order to plan on finish** in the workout's ••• menu. Finish copies the selected exercises with completed loads and the remaining prescribed sets. Removing an exercise during a workout never deletes it from the plan. Discard cancels pending saves. **Undo finish** reopens your logged sets and reverses the plan changes.
 
 ### Adherence calendar
 
@@ -40,7 +40,7 @@ Targets come from your own history, not a fixed program (`GymTrak/Model/Coach.sw
 - After a dip, it works back up toward a weight you've already lifted.
 - A top-set jump of over 30% between sessions counts as a new machine or setup, so it starts fresh.
 - During a workout it nudges the next set up or down.
-- With **Auto-Set Weights** on (Settings), new workouts start already filled with the coach's targets.
+- With **Auto-set weights** on (Settings), new workouts start already filled with the coach's targets.
 
 ### Runs
 
@@ -53,7 +53,7 @@ Record runs with the Apple Watch Workout app (or Strava synced to Apple Health).
 
 Each exercise has a **Step** (Plan → exercise): how much one tap of − / + changes the weight.
 
-**Warm-ups** (Plan → exercise): two optional sets before the working sets, 50% of the top set × 8, then 80% × 4 the first time, then whatever you used last. They rest 2 minutes, don't count toward the sets total, and the coach never sees them (`Model/Warmups.swift`; stored in `Snapshot.warmups`, apart from `sets`). Skip them with **Skip Warm-ups**, or just start a working set.
+**Warm-ups** (Plan → exercise): two optional sets before the working sets, 50% of the top set × 8, then 80% × 4 the first time, then whatever you used last. They rest 2 minutes, don't count toward the sets total, and the coach never sees them (`Model/Warmups.swift`; stored in `Snapshot.warmups`, apart from `sets`). Skip them with **Skip warm-ups**, or just start a working set.
 
 ### Load types
 

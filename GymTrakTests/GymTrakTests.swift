@@ -1123,7 +1123,7 @@ extension QoLTests {
             let color = Color(hex: preset.hex)
             let dark = color.contrasting(withDark: true).luminance
             let light = color.contrasting(withDark: false).luminance
-            #expect((dark + 0.05) / (Color(hex: 0x202125).luminance + 0.05) >= 4.5)
+            #expect((dark + 0.05) / (Color(hex: 0x252525).luminance + 0.05) >= 4.5)
             #expect((Color(hex: 0xF1F1EF).luminance + 0.05) / (light + 0.05) >= 4.5)
         }
     }

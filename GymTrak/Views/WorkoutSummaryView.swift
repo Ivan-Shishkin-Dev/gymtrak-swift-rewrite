@@ -64,17 +64,14 @@ struct WorkoutSummaryView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .safeAreaInset(edge: .bottom) {
-                VStack(spacing: 0) {
+                VStack(spacing: 8) {
                     PrimaryButton(title: "Done", icon: "checkmark") { dismiss() }
-                    Button {
+                    Button("Undo finish", systemImage: "arrow.uturn.backward") {
                         store.mutate { $0.reopenSession(sessionId) }
                         nav.reopenAfterSummary = true
                         dismiss()
-                    } label: {
-                        Text("Undo Finish").font(.subheadline).foregroundStyle(Page.secondary)
-                            .frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(ControlButtonStyle(wide: true))
                 }
                 .padding(.horizontal, 20).padding(.top, 10)
                 .background(Page.bg)

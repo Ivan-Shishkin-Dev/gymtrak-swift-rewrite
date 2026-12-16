@@ -11,6 +11,18 @@ final class AppNav {
     var completed: (sessionId: String, label: String)?
     /// "Undo finish" on the summary: reopen the workout once the sheet is gone.
     var reopenAfterSummary = false
+    /// How tall the Resume bar is right now; 0 when there's no workout open.
+    var dockHeight: CGFloat = 0
+}
+
+extension View {
+    /// For pages pushed inside a tab: the Resume bar's inset doesn't reach them, so the end of the page hides behind it.
+    func clearsDock() -> some View { modifier(ClearsDock()) }
+}
+
+private struct ClearsDock: ViewModifier {
+    @Environment(AppNav.self) private var nav
+    func body(content: Content) -> some View { content.contentMargins(.bottom, nav.dockHeight, for: .scrollContent) }
 }
 
 struct RootView: View {
@@ -64,6 +76,7 @@ struct RootView: View {
             .badge(store.saveError == nil && store.loadError == nil ? 0 : 1)
         }
         .tint(Theme.lift)
+        .toggleStyle(SwitchToggleStyle(tint: Theme.toggle))
         .environment(nav)
         .preferredColorScheme(Appearance.shared.matteBackground ? .dark : nil)
         .fullScreenCover(isPresented: $nav.showWorkout) {
@@ -121,6 +134,8 @@ struct RootView: View {
     @ViewBuilder private var dock: some View {
         if let open = store.db.openLift() {
             ResumeBanner(session: open) { nav.showWorkout = true }
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { nav.dockHeight = $0 }
+                .onDisappear { if store.db.openLift() == nil { nav.dockHeight = 0 } }
         }
     }
 }
@@ -157,11 +172,10 @@ struct ResumeBanner: View {
                 Spacer()
                 Text("Resume")
                     .font(.subheadline.weight(.semibold))
-                    .padding(.horizontal, 14).padding(.vertical, 7)
-                    .background(Theme.lift, in: Capsule())
-                    .foregroundStyle(Theme.onLift)
+                    .padding(.horizontal, 16).frame(minHeight: 40)
+                    .controlSurface(on: true)
             }
-            .padding(.horizontal).padding(.vertical, 16)
+            .padding(.horizontal, Page.gutter).padding(.vertical, 12)
             .background(Page.fill)
             .overlay(alignment: .top) { Rectangle().fill(Page.divider).frame(height: 1) }
             .contentShape(Rectangle())

@@ -17,24 +17,25 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
+                Group {
                 Section {
                     TextField("Name", text: $name)
                         .textContentType(.givenName)
-                } header: { Text("Your name") } footer: { Text("For the greeting on Today.") }
+                } header: { Text("Your name") } footer: { Footnote("For the greeting on Today.") }
                 AppearanceSection()
                 Section {
                     Toggle(isOn: Binding(get: { Coach.autoApply }, set: { Coach.autoApply = $0; coachTick += 1 })) {
-                        Label { Text("Auto-Set Weights") } icon: { IconBadge(systemName: "scope", color: Theme.lift) }
+                        Label { Text("Auto-set weights") } icon: { IconBadge(systemName: "scope", color: Theme.lift) }
                     }
                     .id(coachTick)
-                } header: { Text("Coach") } footer: { Text("Fills each workout with the coach's targets.") }
+                } header: { Text("Coach") } footer: { Footnote("Fills each workout with the coach's targets.") }
                 Section("Timers") {
                     Stepper(value: Binding(get: { rest.defaultSec }, set: { rest.setDefault($0) }),
                             in: RestTimer.minSec...RestTimer.maxSec, step: 15) {
-                        Label { LabeledContent("Default Rest", value: fmtClock(Double(rest.defaultSec))) } icon: { IconBadge(systemName: "timer", color: .orange) }
+                        Label { LabeledContent("Default rest", value: fmtClock(Double(rest.defaultSec))) } icon: { IconBadge(systemName: "timer", color: .orange) }
                     }
                     Toggle(isOn: $restAuto) {
-                        Label { Text("Auto-Start") } icon: { IconBadge(systemName: "play.fill", color: Theme.lift) }
+                        Label { Text("Auto-start") } icon: { IconBadge(systemName: "play.fill", color: Theme.lift) }
                     }
                 }
                 NotificationsSection()
@@ -44,11 +45,17 @@ struct SettingsView: View {
                     LabeledContent("Version", value: appVersion)
                     LabeledContent("Lift days", value: "\(store.db.activeDays.count)")
                     LabeledContent("Workouts", value: "\(store.db.sessions.filter { $0.finishedAt != nil && !$0.isDeleted }.count)")
-                    Link("GitHub", destination: URL(string: "https://github.com/Ivan-Shishkin-Dev/gymtrak-swift-rewrite")!)
+                    HStack {
+                        Text("Source code")
+                        Spacer()
+                        Link("Open GitHub", destination: URL(string: "https://github.com/Ivan-Shishkin-Dev/gymtrak-swift-rewrite")!)
+                            .buttonStyle(ControlButtonStyle(compact: true))
+                    }
                 }
+                }.listRowBackground(Page.fill)
             }
             .pageBackground()
-            .navigationTitle("Settings").navigationBarTitleDisplayMode(.large)
+            .topLeftTitle("Settings")
         }
     }
 
@@ -65,23 +72,25 @@ struct SettingsView: View {
                 Label { Text("Apple Health") } icon: { IconBadge(systemName: "heart.fill", color: .pink) }
                 Spacer()
                 if connections.healthConnected {
-                    Text("Connected").foregroundStyle(.secondary)
+                    Button("Disconnect") { disconnecting = true }
+                        .buttonStyle(ControlButtonStyle(compact: true)).accessibilityLabel("Disconnect Apple Health")
                 } else if connections.healthAvailable {
                     Button("Connect") { Task { await connections.connectHealth() } }
+                        .buttonStyle(ControlButtonStyle(compact: true)).accessibilityLabel("Connect Apple Health")
                 } else {
                     Text("Needs paid account").font(.footnote).foregroundStyle(.secondary)
                 }
             }
-            .swipeActions { if connections.healthConnected { Button("Disconnect", role: .destructive) { disconnecting = true } } }
             .confirmationDialog("Disconnect Apple Health?", isPresented: $disconnecting, titleVisibility: .visible) {
                 Button("Disconnect", role: .destructive) { connections.disconnectHealth() }
             }
             if connections.healthConnected {
-                Button { Task { await connections.refresh() } } label: {
-                    HStack {
-                        Text("Refresh Runs")
-                        Spacer()
-                        if connections.refreshing { ProgressView() } else { Text("\(connections.runs.count)").foregroundStyle(.secondary) }
+                HStack {
+                    Text("\(connections.runs.count) runs")
+                    Spacer()
+                    if connections.refreshing { ProgressView().frame(minHeight: 44) } else {
+                        Button("Refresh") { Task { await connections.refresh() } }
+                            .buttonStyle(ControlButtonStyle(compact: true)).accessibilityLabel("Refresh runs")
                     }
                 }
             }
@@ -96,11 +105,17 @@ struct SettingsView: View {
     @ViewBuilder private var dataSection: some View {
         Section {
             // The file is only written when you tap, not every time Settings redraws.
-            ShareLink(item: BackupExport(db: store.db), preview: SharePreview("GymTrak Backup")) {
-                Label { Text("Export Backup") } icon: { IconBadge(systemName: "square.and.arrow.up", color: .indigo) }
+            HStack {
+                Label { Text("Export backup") } icon: { IconBadge(systemName: "square.and.arrow.up", color: .indigo) }
+                Spacer()
+                ShareLink(item: BackupExport(db: store.db), preview: SharePreview("GymTrak Backup")) { Text("Export") }
+                    .buttonStyle(ControlButtonStyle(compact: true)).accessibilityLabel("Export backup")
             }
-            Button { importing = true } label: {
-                Label { Text("Import Backup") } icon: { IconBadge(systemName: "square.and.arrow.down", color: .indigo) }
+            HStack {
+                Label { Text("Import backup") } icon: { IconBadge(systemName: "square.and.arrow.down", color: .indigo) }
+                Spacer()
+                Button("Import") { importing = true }
+                    .buttonStyle(ControlButtonStyle(compact: true)).accessibilityLabel("Import backup")
             }
             .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
                 // Import replaces everything, so ask first.
@@ -116,7 +131,7 @@ struct SettingsView: View {
                 }
             } message: { Text("Everything on this iPhone is replaced.") }
             NavigationLink { BackupsView() } label: {
-                Label { Text("Daily Backups") } icon: { IconBadge(systemName: "clock.arrow.circlepath", color: .indigo) }
+                Label { Text("Daily backups") } icon: { IconBadge(systemName: "clock.arrow.circlepath", color: .indigo) }
             }
             if let error = importError ?? store.loadError ?? store.saveError {
                 Text(error).font(.footnote).foregroundStyle(Theme.warning)
@@ -124,7 +139,7 @@ struct SettingsView: View {
         } header: {
             Text("Data")
         } footer: {
-            Text("Saved on this iPhone and in its iCloud Backup. Import replaces everything.")
+            Footnote("Saved on this iPhone and in its iCloud Backup. Import replaces everything.")
         }
     }
 
@@ -155,24 +170,24 @@ struct BackupsView: View {
 
     var body: some View {
         List {
-            Section {
+            Section { Group {
                 if copies.isEmpty { Text("None yet.").foregroundStyle(.secondary) }
                 ForEach(copies) { copy in
-                    Button { target = copy } label: {
-                        HStack {
-                            Text(DateKey.label(copy.date, "EEEE, MMM d")).foregroundStyle(Page.text)
-                            Spacer()
-                            Text("Restore").foregroundStyle(.secondary)
-                        }
+                    HStack {
+                        Text(DateKey.label(copy.date, "EEEE, MMM d")).foregroundStyle(Page.text)
+                        Spacer()
+                        Button("Restore") { target = copy }
+                            .buttonStyle(ControlButtonStyle(compact: true))
+                            .accessibilityLabel("Restore \(DateKey.label(copy.date, "EEEE, MMM d"))")
                     }
                 }
                 if let error { Text(error).font(.footnote).foregroundStyle(Theme.warning) }
-            } footer: {
-                Text("One copy a day, last \(Store.backupsKept) kept. Each is your data from the first time you opened the app that day.")
+            }.listRowBackground(Page.fill) } footer: {
+                Footnote("One copy a day, last \(Store.backupsKept) kept. Each is your data from the first time you opened the app that day.")
             }
         }
         .pageBackground()
-        .navigationTitle("Daily Backups")
+        .navigationTitle("Daily backups")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { copies = store.backups() }
         .confirmationDialog("Go back to \(target.map { DateKey.label($0.date, "MMM d") } ?? "this copy")?",
@@ -202,17 +217,17 @@ private struct AppearanceSection: View {
             }
             .padding(.vertical, 6)
             ColorPicker(selection: Binding(get: { custom }, set: { custom = $0; look.setCustom($0) }), supportsOpacity: false) {
-                Label { Text("Custom Color") } icon: {
+                Label { Text("Custom color") } icon: {
                     IconBadge(systemName: "paintpalette.fill", color: look.accentID == "custom" ? look.accent : .gray)
                 }
             }
             Toggle(isOn: $look.matteBackground) {
-                Label { Text("Matte Black Background") } icon: { IconBadge(systemName: "moon.fill", color: Color(hex: 0x3A3A3C)) }
+                Label { Text("Matte black background") } icon: { IconBadge(systemName: "moon.fill", color: Color(hex: 0x3A3A3C)) }
             }
         } header: {
             Text("Appearance")
         } footer: {
-            Text(look.matteBackground ? "Always dark." : "Follows your phone's light or dark mode.")
+            Footnote(look.matteBackground ? "Always dark." : "Follows your phone's light or dark mode.")
         }
     }
 
@@ -221,8 +236,7 @@ private struct AppearanceSection: View {
             VStack(spacing: 6) {
                 ZStack {
                     Circle()
-                        .fill(matte ? AnyShapeStyle(LinearGradient(colors: [Color(hex: 0x3A3A3C), .black], startPoint: .top, endPoint: .bottom))
-                                    : AnyShapeStyle(color.gradient))
+                        .fill(matte ? Color(hex: 0x191919) : color)
                         .overlay(Circle().strokeBorder(matte ? color.opacity(0.5) : .clear, lineWidth: 1.5))
                         .frame(width: 40, height: 40)
                     if selected {
@@ -257,24 +271,26 @@ private struct NotificationsSection: View {
     var body: some View {
         Section {
             if denied {
-                Button {
-                    if let url = URL(string: UIApplication.openNotificationSettingsURLString) { UIApplication.shared.open(url) }
-                } label: {
-                    Label { Text("Allow Notifications") } icon: { IconBadge(systemName: "bell.slash.fill", color: Theme.warning) }
+                HStack {
+                    Label { Text("Notifications are off") } icon: { IconBadge(systemName: "bell.slash.fill", color: Theme.warning) }
+                    Spacer()
+                    Button("Allow") {
+                        if let url = URL(string: UIApplication.openNotificationSettingsURLString) { UIApplication.shared.open(url) }
+                    }.buttonStyle(ControlButtonStyle(compact: true)).accessibilityLabel("Allow notifications")
                 }
             }
-            row("Workout Reminder", "dumbbell.fill", Theme.lift, isOn: $workout, time: $workoutTime)
-            row("Not Logged Yet", "exclamationmark.circle.fill", .orange, isOn: $missed, time: $missedTime)
+            row("Workout reminder", "dumbbell.fill", Theme.lift, isOn: $workout, time: $workoutTime)
+            row("Not logged yet", "exclamationmark.circle.fill", .orange, isOn: $missed, time: $missedTime)
             Toggle(isOn: $recap) {
-                Label { LabeledContent("Weekly Recap", value: "Sun 7 PM") } icon: { IconBadge(systemName: "chart.bar.fill", color: Theme.run) }
+                Label { LabeledContent("Weekly recap", value: "Sun 7 PM") } icon: { IconBadge(systemName: "chart.bar.fill", color: Theme.run) }
             }
             Toggle(isOn: $rest) {
-                Label { Text("Rest Over") } icon: { IconBadge(systemName: "timer", color: .orange) }
+                Label { Text("Rest over") } icon: { IconBadge(systemName: "timer", color: .orange) }
             }
         } header: {
             Text("Notifications")
         } footer: {
-            Text("Training days only. Skipped once you've logged it.")
+            Footnote("Training days only. Skipped once you've logged it.")
         }
         .task { denied = await Notifier.isDenied() }
         .onChange(of: [workout, missed, recap, rest]) { _, new in apply(askIfNeeded: new.contains(true)) }
