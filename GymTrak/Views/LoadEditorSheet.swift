@@ -61,14 +61,22 @@ struct LoadEditorSheet: View {
             }
             .onAppear(perform: load)
         }
-        .presentationDetents([.height(260)])
+        .presentationDetents([.height(sheetHeight)])
+        .presentationDragIndicator(.visible)
+    }
+
+    private var sheetHeight: CGFloat {
+        switch loadType {
+        case .machine, .plates, .bodyweight: 280
+        case .weight, .dumbbell, .free: 200
+        }
     }
 
     private func field(_ label: String, _ value: Binding<String>, hint: Double?, unit: String?, focus: Bool = true) -> some View {
         HStack {
             Text(label)
             Spacer()
-            TextField(hint.map(fmtNum) ?? "0", text: value)
+            TextField(hint.map(fmtNum) ?? "", text: value)
                 .keyboardType(.decimalPad)
                 .multilineTextAlignment(.trailing)
                 .font(.title3.weight(.semibold))
@@ -82,6 +90,9 @@ struct LoadEditorSheet: View {
         parsed = parseLoad(initial, type: loadType)
         machine = parsed.max ? .max : (parsed.lb || (parsed.n ?? 0) > 20) ? .pounds : .level
         bodyMode = (parsed.add ?? 0) > 0 ? .added : (parsed.add ?? 0) < 0 ? .assisted : .plain
+        n = parsed.n.map(fmtNum) ?? ""
+        add = parsed.add.map { fmtNum(abs($0)) } ?? ""
+        text = initial
         focused = true
     }
 
@@ -143,7 +154,8 @@ struct RepsEditorSheet: View {
             }
             .onAppear { focused = true }
         }
-        .presentationDetents([.height(200)])
+        .presentationDetents([.height(220)])
+        .presentationDragIndicator(.visible)
     }
 }
 

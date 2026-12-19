@@ -111,6 +111,9 @@ extension Snapshot {
     }
 
     mutating func updateSetLoad(_ id: String, weight: String, reps: String, now: EpochMs = nowMs()) {
+        guard let current = anySet(id) else { return }
+        let oldW = current.weight
+        let oldR = current.reps
         let w = weight.trimmingCharacters(in: .whitespaces)
         let r = reps.trimmingCharacters(in: .whitespaces)
         editSet(id) {
@@ -119,6 +122,25 @@ extension Snapshot {
             $0.weightNum = numericLoad(w)
             $0.repsNum = numericReps(r)
             $0.updatedAt = now
+        }
+        // Later unfinished sets of this exercise follow, unless they were already different.
+        guard !isWarmup(id) else { return }
+        for i in sets.indices where sets[i].sessionId == current.sessionId
+            && sets[i].exerciseId == current.exerciseId
+            && sets[i].setIndex > current.setIndex
+            && !sets[i].isDone {
+            var changed = false
+            if sets[i].weight == oldW || sets[i].weight.isEmpty {
+                sets[i].weight = w
+                sets[i].weightNum = numericLoad(w)
+                changed = true
+            }
+            if sets[i].reps == oldR || sets[i].reps.isEmpty || bareReps(sets[i].reps).isEmpty {
+                sets[i].reps = r
+                sets[i].repsNum = numericReps(r)
+                changed = true
+            }
+            if changed { sets[i].updatedAt = now }
         }
     }
 

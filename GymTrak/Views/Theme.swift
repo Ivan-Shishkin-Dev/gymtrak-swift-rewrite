@@ -125,8 +125,8 @@ struct IconBadge: View {
 
     var body: some View {
         Image(systemName: systemName)
-            .font(.system(size: size * 0.55, weight: .regular))
-            .foregroundStyle(Page.secondary)
+            .font(.system(size: size * 0.52, weight: .semibold))
+            .foregroundStyle(color)
             .frame(width: size, height: size)
     }
 }
@@ -146,7 +146,7 @@ enum Page {
     static let control = Color(light: 0xE1E0DC, dark: 0x3A3A39)
     static let gutter: CGFloat = 20
     /// Matches the corners iOS gives grouped lists.
-    static let radius: CGFloat = 26
+    static let radius: CGFloat = 18
     static let controlRadius: CGFloat = 12
 }
 
@@ -365,20 +365,11 @@ extension Font {
 }
 
 extension View {
-    /// Puts a tab's title in the top-left of the bar, level with its buttons, so every tab starts at the same height.
+    /// Native large title for the main tabs.
     func topLeftTitle(_ title: String) -> some View {
-        navigationTitle(title)                      // still used for the back button
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar(removing: .title)
+        navigationTitle(title)
+            .navigationBarTitleDisplayMode(.large)
             .toolbarBackground(Page.bg, for: .navigationBar)
-            .toolbarBackgroundVisibility(.visible, for: .navigationBar)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Text(title).font(.system(size: 34, weight: .bold)).foregroundStyle(Page.text)
-                        .lineLimit(1).fixedSize().padding(.leading, -4).accessibilityAddTraits(.isHeader)
-                }
-                .sharedBackgroundVisibility(.hidden)
-            }
     }
 }
 

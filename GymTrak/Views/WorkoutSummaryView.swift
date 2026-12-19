@@ -27,6 +27,20 @@ struct WorkoutSummaryView: View {
 
                     if done.isEmpty {
                         Text("Nothing logged.").foregroundStyle(Page.secondary)
+                    } else {
+                        PageSection("Logged") {
+                            ForEach(exercises) { ex in
+                                let rows = done.filter { $0.exerciseId == ex.id }.sorted { $0.setIndex < $1.setIndex }
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(ex.name).font(.headline).foregroundStyle(Page.text)
+                                    ForEach(rows) { st in
+                                        Text("Set \(st.setIndex + 1) · \([st.weight, st.reps].filter { !$0.isEmpty }.joined(separator: " "))")
+                                            .font(.subheadline).foregroundStyle(Page.secondary).monospacedDigit()
+                                    }
+                                }
+                                .padding(.vertical, 4)
+                            }
+                        }
                     }
 
                     if !prs.isEmpty {

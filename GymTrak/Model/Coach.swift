@@ -55,6 +55,12 @@ struct LiftAdvice: Equatable {
     }
 }
 
+/// "220 lb × 6", or "6 reps" when the machine pin is still blank.
+func coachTarget(weight: String, reps: String) -> String {
+    if weight.isEmpty { return reps.isEmpty ? "" : "\(reps) reps" }
+    return reps.isEmpty ? weight : "\(weight) × \(reps)"
+}
+
 /// One past session's working sets for an exercise.
 struct LiftPerformance {
     struct Done { var weight: String; var score: Double?; var reps: Int; var target: Int; var rir: Int? = nil }
@@ -183,7 +189,7 @@ extension Snapshot {
         a.sets = ex.rows.enumerated().map { i, row in
             let w = coachShift(row.weight, ex: ex, steps: a.steps)
             let r = a.reps.map { String($0[min(i, $0.count - 1)]) } ?? bareReps(row.reps)
-            return [w.isEmpty ? nil : w, r.isEmpty ? nil : r].compactMap { $0 }.joined(separator: " × ")
+            return coachTarget(weight: w, reps: r)
         }
         return a
     }
@@ -207,7 +213,7 @@ extension Snapshot {
         func target(_ steps: Int, reps: Int? = baseReps) -> String {
             let w = load(steps)
             let r = reps.map(String.init) ?? bareReps(base.reps)
-            return [w.isEmpty ? nil : w, r.isEmpty ? nil : r].compactMap { $0 }.joined(separator: " × ")
+            return coachTarget(weight: w, reps: r)
         }
         func loadRange(_ lo: Int, _ hi: Int) -> String? {
             guard lo != hi, type != .free else { return nil }

@@ -16,7 +16,7 @@ A personal lifting and running tracker for iPhone, written in SwiftUI. It's the 
 
 Open **Plan**, choose a day and tap an exercise name or **Add exercise**. The form keeps all changes local until **Save**. Use the menu on a set to duplicate or remove it. Drag a handle to change order, or choose **Move up** or **Move down** from the exercise menu.
 
-During a workout, tap a number to type or use the step buttons. **Later** moves the exercise to the end. **All** lets you add and edit exercises, and hold one to drag it into a new order. Undo reverses recent changes while the workout screen is open. Minimize to resume later.
+During a workout, tap a number to type or use the step buttons. Changing a set also updates later unfinished sets that still match it. **Log set** records the current set from either Set or All. **Later** moves the exercise to the end. **All** lets you add and edit exercises, and hold one to drag it into a new order. Undo reverses recent changes while the workout screen is open. Finish is in the ••• menu until every set is logged. Minimize to resume later.
 
 The workout has its own exercise list. Changes stay in this session by default. Select **Save to plan** for individual exercises or turn on **Save order to plan on finish** in the workout's ••• menu. Finish copies the selected exercises with completed loads and the remaining prescribed sets. Removing an exercise during a workout never deletes it from the plan. Discard cancels pending saves. **Undo finish** reopens your logged sets and reverses the plan changes.
 

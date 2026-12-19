@@ -21,11 +21,13 @@ struct TodayView: View {
         NavigationStack {
             ScrollView {
                 page(db, now: now, todayKey: todayKey)
-                    .padding(.top, 12).padding(.bottom, 24)
+                    .padding(.top, 8).padding(.bottom, 36)
             }
+            .safeAreaPadding(.bottom, 8)
             .background(Page.bg)
-            .navigationTitle("Today")
-            .toolbar(.hidden, for: .navigationBar)
+            .navigationTitle(name.isEmpty ? "Today" : "Hi, \(name)")
+            .navigationBarTitleDisplayMode(.large)
+            .toolbarBackground(Page.bg, for: .navigationBar)
             .navigationDestination(for: String.self) { DayScreen(date: $0).clearsDock() }
             .navigationDestination(for: SessionRef.self) { SessionDetailView(sessionId: $0.id).clearsDock() }
         }
@@ -33,14 +35,10 @@ struct TodayView: View {
 
     @ViewBuilder
     private func page(_ db: Snapshot, now: Date, todayKey: String) -> some View {
-        VStack(alignment: .leading, spacing: 24) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(name.isEmpty ? "Today" : "Hi, \(name)")
-                    .font(.largeTitle.bold()).foregroundStyle(Page.text)
-                Text(DateKey.label(todayKey, "EEEE, MMMM d"))
-                    .font(.subheadline.weight(.medium)).foregroundStyle(Page.secondary)
-            }
-            .accessibilityAddTraits(.isHeader)
+        VStack(alignment: .leading, spacing: 18) {
+            Text(DateKey.label(todayKey, "EEEE, MMMM d"))
+                .font(.subheadline.weight(.medium)).foregroundStyle(Page.secondary)
+                .accessibilityAddTraits(.isHeader)
 
             if let week = db.scheduleWeek(now) {
                 properties(week, todayKey: todayKey)
@@ -132,7 +130,7 @@ struct TodayView: View {
                         }
                     }
                 } label: {
-                    PrimaryLabel(title: "Start workout", icon: "play.fill")
+                    PrimaryLabel(title: "Start a lift", icon: "play.fill", muted: true)
                 }.buttonStyle(PressStyle())
             }
         }
@@ -192,7 +190,6 @@ struct DayScreen: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(title).font(.system(size: 34, weight: .bold)).foregroundStyle(Page.text).padding(.bottom, 10)
                     PropertyRow(icon: "calendar", label: "Date") { Text(DateKey.label(date, "EEEE, MMMM d")) }
                     PropertyRow(icon: "circle.dashed", label: "Status") {
                         Text(done ? "Done" : (slot?.isRest ?? true) ? "Rest" : date == todayKey ? "Today" : date < todayKey ? "Missed" : "Upcoming")
@@ -253,9 +250,7 @@ struct DayScreen: View {
         .background(Page.bg)
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar(removing: .title)
         .toolbarBackground(Page.bg, for: .navigationBar)
-        .toolbarBackgroundVisibility(.visible, for: .navigationBar)
     }
 }
 
@@ -391,7 +386,7 @@ struct TrackRecord: View {
             .padding(.horizontal, -4)               // the circles line up with the grid, not their tap areas
             .padding(.bottom, focus == nil ? 4 : 8)
 
-            Grid(horizontalSpacing: 6, verticalSpacing: 6) {
+            Grid(horizontalSpacing: 6, verticalSpacing: 4) {
                 GridRow {
                     ForEach(letters.indices, id: \.self) { i in
                         Text(letters[i])
@@ -442,9 +437,7 @@ struct TrackRecord: View {
                     .foregroundStyle(solid ? Color.black.opacity(0.86) : day != nil ? Page.text : resting ? Self.restInk : Page.tertiary)
                 }
             }
-            // Cells take the spare height so the page reaches the bottom of the screen.
-            // Ideal = smallest, so the "does it fit" check measures the tight size; then it grows into spare room.
-            .frame(minHeight: 42, idealHeight: 44, maxHeight: 64)
+            .frame(minHeight: 38, idealHeight: 40, maxHeight: 44)
             .frame(maxWidth: .infinity)
             .contentShape(shape)
 

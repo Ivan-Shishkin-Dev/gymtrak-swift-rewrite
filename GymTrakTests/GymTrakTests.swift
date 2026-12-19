@@ -112,6 +112,19 @@ struct SessionTests {
         #expect(snap.sets(of: id).count == 2)
     }
 
+    @Test func laterSetsFollowTheSetYouJustChanged() {
+        var (snap, day) = fixture()
+        let id = snap.startSession(day: day)
+        let sets = snap.sets(of: id).sorted { $0.setIndex < $1.setIndex }
+        snap.updateSetLoad(sets[0].id, weight: "105 lb", reps: "× 5")
+        #expect(snap.anySet(sets[1].id)?.weight == "90 lb")
+        #expect(snap.anySet(sets[1].id)?.reps == "× 6")
+        snap.updateSetLoad(sets[1].id, weight: "", reps: "")
+        snap.updateSetLoad(sets[0].id, weight: "110 lb", reps: "× 8")
+        #expect(snap.anySet(sets[1].id)?.weight == "110 lb")
+        #expect(snap.anySet(sets[1].id)?.reps == "× 8")
+    }
+
     @Test func reopenKeepsUnfinishedRows() {
         var (snap, day) = fixture()
         let id = snap.startSession(day: day)

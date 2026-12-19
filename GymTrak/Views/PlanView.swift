@@ -70,6 +70,8 @@ struct PlanView: View {
             .listRowSpacing(10)
             .listSectionSpacing(16)
             .topLeftTitle("Plan").pageBackground()
+            .clearsDock()
+            .safeAreaPadding(.bottom, 8)
             .navigationDestination(for: Int.self) { DayDetailView(dayId: $0).clearsDock() }
             .toolbar { ToolbarItem(placement: .topBarTrailing) { EditButton() } }
             .alert("Add day", isPresented: $adding) {
@@ -139,6 +141,7 @@ struct DayDetailView: View {
     @State private var expected: [Exercise]?
     @State private var renaming = false
     @State private var title = ""
+    @State private var editMode = EditMode.inactive
 
     var body: some View {
         let items = store.db.exercises(of: dayId)
@@ -146,30 +149,29 @@ struct DayDetailView: View {
         List {
             Section {
                 ForEach(Array(items.enumerated()), id: \.element.id) { index, ex in
-                    HStack(spacing: 4) {
+                    HStack(spacing: 8) {
                         Button {
                             editing = ex
                         } label: {
-                            HStack(spacing: 8) {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text(ex.name).font(.headline).foregroundStyle(Page.text)
-                                    Text(exerciseSummary(ex.rows)).font(.subheadline).foregroundStyle(Page.secondary)
-                                }
-                                .multilineTextAlignment(.leading)
-                                Spacer(minLength: 0)
-                                IconControl(systemName: "pencil")
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(ex.name).font(.headline).foregroundStyle(Page.text)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                Text(exerciseSummary(ex.rows)).font(.subheadline).foregroundStyle(Page.secondary)
                             }
+                            .multilineTextAlignment(.leading)
                             .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("Edit \(ex.name), \(index + 1) of \(items.count), \(exerciseSummary(ex.rows))")
-                        Menu {
-                            Button("History", systemImage: "chart.line.uptrend.xyaxis") { history = ex }
-                            moveButtons(index: index, count: items.count) { move(IndexSet(integer: index), $0) }
-                            Button("Delete exercise", systemImage: "trash", role: .destructive) { removing = ex }
-                        } label: { IconControl(systemName: "ellipsis") }
-                        .buttonStyle(PressStyle()).accessibilityLabel("\(ex.name) options")
+                        if editMode == .inactive {
+                            Menu {
+                                Button("History", systemImage: "chart.line.uptrend.xyaxis") { history = ex }
+                                moveButtons(index: index, count: items.count) { move(IndexSet(integer: index), $0) }
+                                Button("Delete exercise", systemImage: "trash", role: .destructive) { removing = ex }
+                            } label: { IconControl(systemName: "ellipsis") }
+                            .buttonStyle(PressStyle()).accessibilityLabel("\(ex.name) options")
+                        }
                     }
                     .padding(.vertical, 4).listRowBackground(Page.fill)
                 }
@@ -196,11 +198,18 @@ struct DayDetailView: View {
             }.listSectionSpacing(4)
         }
         .listSectionSpacing(16)
-        .environment(\.editMode, .constant(.active))
+        .environment(\.editMode, $editMode)
         .pageBackground()
         .navigationTitle(name).navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            Button("Rename day", systemImage: "pencil") { title = name; renaming = true }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button(editMode == .active ? "Done" : "Edit") {
+                    withAnimation { editMode = editMode == .active ? .inactive : .active }
+                }
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("Rename day", systemImage: "pencil") { title = name; renaming = true }
+            }
         }
         .alert("Rename day", isPresented: $renaming) {
             TextField("Day name", text: $title)
@@ -374,11 +383,10 @@ struct ExerciseEditorView: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) { Button("Save", action: commit).disabled(!valid) }
             }
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                if focus != nil {
+            .toolbar {
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
                     Button("Done") { focus = nil }
-                        .buttonStyle(ControlButtonStyle(prominent: true)).frame(maxWidth: .infinity, alignment: .trailing)
-                        .padding(.horizontal, Page.gutter).padding(.vertical, 8).background(Page.bg)
                 }
             }
             .onAppear { if isNew { focus = "name" } }

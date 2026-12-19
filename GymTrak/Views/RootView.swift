@@ -70,7 +70,7 @@ struct RootView: View {
                 PlanView().safeAreaInset(edge: .bottom) { dock }
             }
             Tab("Settings", systemImage: "gearshape", value: AppNav.Tab.settings) {
-                SettingsView()
+                SettingsView().safeAreaInset(edge: .bottom) { dock }
             }
             // A failed save shows on the Settings tab.
             .badge(store.saveError == nil && store.loadError == nil ? 0 : 1)
