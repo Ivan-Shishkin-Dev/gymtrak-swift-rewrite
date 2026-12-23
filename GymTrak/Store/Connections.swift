@@ -40,13 +40,19 @@ final class Connections {
     private(set) var activity: [String: DayActivity] = [:]
     /// Minutes asleep, by the date you woke up. Apple's Sleep Score itself isn't readable by other apps.
     private(set) var sleepMinutes: [String: Double] = [:]
+    /// Resting heart rate, HRV and VO2 max when Health has them. Used only to ease the race plan.
+    private(set) var recovery = RecoverySignals()
 
-    private let cacheURL = URL.documentsDirectory.appending(path: "runs.json")
+    private let cacheURL = URL.documentsDirectory.appending(path: Store.isDemo ? "gymtrak-demo-runs.json" : "runs.json")
     private let health = HKHealthStore()
 
     init() {
         if let data = try? Data(contentsOf: cacheURL), let cached = try? JSONDecoder().decode([RunActivity].self, from: data) {
             runs = cached
+        }
+        if Store.isDemo && runs.isEmpty {
+            runs = DemoRuns.halfPrep()
+            try? JSONEncoder().encode(runs).write(to: cacheURL, options: .atomic)
         }
     }
 
@@ -61,6 +67,10 @@ final class Connections {
     // MARK: Refresh
 
     func refresh() async {
+        if Store.isDemo && !healthConnected {
+            if runs.isEmpty { runs = DemoRuns.halfPrep() }
+            return
+        }
         guard !refreshing, healthConnected else { return }
         refreshing = true
         defer { refreshing = false }
@@ -71,6 +81,10 @@ final class Connections {
             do { merged += try await healthRuns() } catch { lastError = "Health: \(error.localizedDescription)" }
             activity = await healthActivity()
             sleepMinutes = await healthSleep()
+            recovery = await healthRecovery()
+        }
+        if Store.isDemo && merged.isEmpty {
+            merged = DemoRuns.halfPrep()
         }
         // The same run saved twice (say, by the watch and by Strava) counts once.
         var seen: [String: RunActivity] = [:]
@@ -91,7 +105,8 @@ final class Connections {
 
     private static let healthRead: Set<HKObjectType> = [
         HKObjectType.workoutType(), HKQuantityType(.heartRate), HKQuantityType(.distanceWalkingRunning),
-        HKQuantityType(.stepCount), HKQuantityType(.activeEnergyBurned), HKCategoryType(.sleepAnalysis)]
+        HKQuantityType(.stepCount), HKQuantityType(.activeEnergyBurned), HKCategoryType(.sleepAnalysis),
+        HKQuantityType(.restingHeartRate), HKQuantityType(.heartRateVariabilitySDNN), HKQuantityType(.vo2Max)]
     private static let healthShare: Set<HKSampleType> = [HKObjectType.workoutType()]
 
     func connectHealth() async {
@@ -110,6 +125,7 @@ final class Connections {
         healthConnected = false
         UserDefaults.standard.set(false, forKey: "gt_health_on")
         runs.removeAll { $0.source == .health }
+        if Store.isDemo { runs = DemoRuns.halfPrep() }
     }
 
     private func healthRuns() async throws -> [RunActivity] {
@@ -139,6 +155,35 @@ final class Connections {
             sortDescriptors: [SortDescriptor(\.startDate)])
         guard let samples = try? await descriptor.result(for: health) else { return [:] }
         return sleepByWakeDate(samples.filter { asleep.contains($0.value) }.map { DateInterval(start: $0.startDate, end: $0.endDate) })
+    }
+
+    /// Latest resting HR, HRV and VO2, plus a short baseline from the last two weeks.
+    private func healthRecovery() async -> RecoverySignals {
+        var out = RecoverySignals(sleepMinutes: sleepMinutes)
+        out.restingHR = await latest(.restingHeartRate, unit: HKUnit.count().unitDivided(by: .minute()), days: 2)
+        out.restingHRBaseline = await average(.restingHeartRate, unit: HKUnit.count().unitDivided(by: .minute()), days: 14)
+        out.hrv = await latest(.heartRateVariabilitySDNN, unit: .secondUnit(with: .milli), days: 2)
+        out.hrvBaseline = await average(.heartRateVariabilitySDNN, unit: .secondUnit(with: .milli), days: 14)
+        out.vo2Max = await latest(.vo2Max, unit: HKUnit(from: "ml/kg*min"), days: 30)
+        return out
+    }
+
+    private func latest(_ id: HKQuantityTypeIdentifier, unit: HKUnit, days: Int) async -> Double? {
+        let start = Date().addingTimeInterval(-Double(days) * 86_400)
+        let descriptor = HKSampleQueryDescriptor(
+            predicates: [.quantitySample(type: HKQuantityType(id), predicate: HKQuery.predicateForSamples(withStart: start, end: nil))],
+            sortDescriptors: [SortDescriptor(\.startDate, order: .reverse)], limit: 1)
+        return try? await descriptor.result(for: health).first?.quantity.doubleValue(for: unit)
+    }
+
+    private func average(_ id: HKQuantityTypeIdentifier, unit: HKUnit, days: Int) async -> Double? {
+        let start = Date().addingTimeInterval(-Double(days) * 86_400)
+        let descriptor = HKSampleQueryDescriptor(
+            predicates: [.quantitySample(type: HKQuantityType(id), predicate: HKQuery.predicateForSamples(withStart: start, end: nil))],
+            sortDescriptors: [SortDescriptor(\.startDate, order: .reverse)], limit: 40)
+        guard let samples = try? await descriptor.result(for: health), !samples.isEmpty else { return nil }
+        let values = samples.map { $0.quantity.doubleValue(for: unit) }
+        return values.reduce(0, +) / Double(values.count)
     }
 
     /// Daily sums for steps, active calories and distance, from last Monday to today.

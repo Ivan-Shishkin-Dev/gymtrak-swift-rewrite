@@ -4,8 +4,8 @@ extension Snapshot {
     /// The widget summary: the weekly schedule, what's done, and the streak.
     func widgetData(runs: [RunActivity], now: Date = Date()) -> WidgetData {
         let runDates = Set(runs.map(\.date))
-        let template = scheduleTemplate
         let today = DateKey.key(now)
+        let template = scheduleWeek(now)
         let slots: [WidgetData.Slot] = Dow.allCases.map { dow in
             guard let slot = template?.slot(dow), !slot.isRest else {
                 return .init(kind: .rest, title: "Rest Day", detail: "")

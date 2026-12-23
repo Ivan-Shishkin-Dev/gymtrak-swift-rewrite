@@ -68,10 +68,23 @@ extension Snapshot {
     }
 
     /// The schedule laid onto the week containing `d`.
+    /// While a half-marathon plan is active, that day's planned run replaces the weekly one.
+    /// Lift days stay. After the race, or when it is removed, the weekly runs return.
     func scheduleWeek(_ d: Date) -> ProgramWeek? {
         guard var w = scheduleTemplate else { return nil }
         w.startDate = DateKey.mondayKey(d)
         w.isDeload = false
+        let today = DateKey.key(Date())
+        if let race, race.isActive(on: today) {
+            w.slots = w.slots.map { slot in
+                var s = slot
+                let key = w.date(of: slot.dow)
+                if key >= race.startedOn && key <= race.date {
+                    s.run = race.runs[key]
+                }
+                return s
+            }
+        }
         return w
     }
 

@@ -308,6 +308,8 @@ struct Snapshot: Codable, Sendable {
     var schema: Int?
     /// Warm-up sets, apart from `sets` so the coach, History and set counts never see them.
     var warmups: [WorkoutSet]?
+    /// Half-marathon plan. Absent on backups made before races existed.
+    var race: RaceGoal?
 
     var maxUpdatedAt: EpochMs {
         var m: EpochMs = 0
