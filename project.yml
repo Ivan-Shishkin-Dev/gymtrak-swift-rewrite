@@ -33,7 +33,7 @@ targets:
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         UIApplicationSupportsIndirectInputEvents: true
         NSSupportsLiveActivities: true
-        NSHealthShareUsageDescription: GymTrak reads your runs, heart rate, steps, calories and sleep.
+        NSHealthShareUsageDescription: GymTrak reads your runs, heart rate, steps, calories, sleep, resting heart rate, HRV and VO2 max.
         NSHealthUpdateUsageDescription: GymTrak saves your lifts to Apple Health.
         HealthEnabled: $(HEALTH_ENABLED)
     settings:

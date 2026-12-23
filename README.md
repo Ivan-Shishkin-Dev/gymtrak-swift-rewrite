@@ -9,7 +9,7 @@ A personal lifting and running tracker for iPhone, written in SwiftUI. It's the 
 | **Today** | Greeting and date. Today's Lift and Run tiles, Start workout, Steps, Calories and Sleep from Apple Health. Adherence calendar. |
 | **Workout** | The live workout. One set at a time with big − / + controls, or every exercise in a list. Rest timer, coach targets, PRs. |
 | **History** | One Monday–Sunday week at a time, lit up on a month calendar (tap a day to jump to its week): workouts, runs, miles, average workout time, and each finished session. |
-| **Plan** | Lift days and their exercises (the source of truth for weights), plus the weekly schedule of lifts and runs. |
+| **Plan** | Lift days and their exercises (the source of truth for weights), the weekly schedule, and an optional half-marathon plan. |
 | **Settings** | Name, accent color, Apple Health, coach, notifications, rest timer, backup export/import. |
 
 ### Editing a workout
@@ -51,6 +51,14 @@ Record runs with the Apple Watch Workout app (or Strava synced to Apple Health).
 - **Tempo, intervals, time trial**: the plan's length; pace from your last run of that type (about 5 s/mi faster if HR stayed under the cap), or from your easy pace.
 - **Deload weeks**: about 80% of the time.
 
+### Half marathon
+
+Plan → **Half marathon**, or Today → **Set a half marathon**. Default race day is Saturday, January 23, 2027; change it if needed. Goal time is optional. With enough recent runs, GymTrak suggests a stretch time and shows what it used. Thin data says so instead of inventing a number.
+
+The weekly lift and run schedule stays saved. Until race day, planned runs overlay that week: easy, long, threshold or race-pace work, then a taper and the race. Volume grows from what you already run (weekly miles up at most 10%, long run up at most 1 mile and never past 12). Hard runs stay off the day after heavy legs when the week allows it. Missed miles are not added later. A hot run or poor sleep, resting heart rate or HRV turns the next hard day easy. After the race, or when you remove it, the normal week comes back.
+
+Health data stays on the phone.
+
 Each exercise has a **Step** (Plan → exercise): how much one tap of − / + changes the weight.
 
 **Warm-ups** (Plan → exercise): two optional sets before the working sets, 50% of the top set × 8, then 80% × 4 the first time, then whatever you used last. They rest 2 minutes, don't count toward the sets total, and the coach never sees them (`Model/Warmups.swift`; stored in `Snapshot.warmups`, apart from `sets`). Skip them with **Skip warm-ups**, or just start a working set.
@@ -82,7 +90,7 @@ Planned 7 days ahead and rebuilt every time the data changes (`GymTrak/Store/Not
 ### Beyond the app
 
 - **Live Activity**: the rest countdown and the next set, on the lock screen and in the Dynamic Island.
-- **Apple Health**: reads runs, steps, calories and sleep. Saves lifts.
+- **Apple Health**: reads runs, steps, calories, sleep, resting heart rate, HRV and VO2 max. Saves lifts.
 - **Strava**: not connected directly. Turn on Strava → Settings → Applications, Services and Devices → Health, and Strava runs reach GymTrak through Apple Health.
 
 ## Requirements
@@ -132,12 +140,12 @@ Or use **Settings → Export Backup / Import Backup**.
 
 | Flag | Effect |
 | --- | --- |
-| `-demo` | Uses a separate `gymtrak-demo.json`, so you can try things without touching real data |
+| `-demo` | Uses a separate `gymtrak-demo.json` and synthetic demo runs, so you can try things without touching real data |
 | `-holdLoading` | Keeps the launch animation on screen |
 
 ## Tests
 
-Swift Testing, in `GymTrakTests/GymTrakTests.swift`. They cover the pure logic: loads, the coach, warm-ups, history, the adherence calendar, notifications.
+Swift Testing, in `GymTrakTests/GymTrakTests.swift`. They cover the pure logic: loads, the coach, warm-ups, history, the adherence calendar, notifications, the half-marathon plan.
 
 ```bash
 xcodebuild test -scheme GymTrak -destination 'platform=iOS Simulator,name=iPhone 17 Pro Max'

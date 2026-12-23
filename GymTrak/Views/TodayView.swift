@@ -42,6 +42,7 @@ struct TodayView: View {
 
             if let week = db.scheduleWeek(now) {
                 properties(week, todayKey: todayKey)
+                raceCard(db, todayKey: todayKey)
                 let record = db.activityRecord(today: now, runDates: connections.runDates)
                 PageSection("Adherence") { CalendarKey() } content: {
                     TrackRecord(days: record, isRest: db.isRestDay)
@@ -83,7 +84,7 @@ struct TodayView: View {
                                     Text("Rest day").font(.title.bold())
                                 }
                                 if let run = slot?.run {
-                                    Label("\(run.label.rawValue) · \(run.durationMin) min",
+                                    Label("\(todayKey == db.race?.date ? "Half marathon" : run.label.rawValue) · \(run.durationMin) min",
                                           systemImage: connections.runDates.contains(todayKey) ? "checkmark.circle.fill" : "figure.run")
                                         .font(liftDay == nil ? .title2.bold() : .subheadline.weight(.medium))
                                 }
@@ -114,6 +115,50 @@ struct TodayView: View {
                     Task { await connections.connectHealth() }
                 }.buttonStyle(ControlButtonStyle(wide: true))
             }
+        }
+    }
+
+    @ViewBuilder
+    private func raceCard(_ db: Snapshot, todayKey: String) -> some View {
+        if let race = db.race, race.isActive(on: todayKey) {
+            PageSection("Race") {
+                NavigationLink {
+                    RacePlanView().clearsDock()
+                } label: {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Text("Half · \(DateKey.label(race.date, "MMM d"))").font(.title3.bold())
+                            Spacer()
+                            Text("\(max(0, RacePlanner.dayCount(from: todayKey, to: race.date))) days")
+                                .foregroundStyle(Page.secondary)
+                        }
+                        if let g = race.goalSeconds {
+                            Text("Goal \(fmtRaceTime(g))").font(.subheadline).foregroundStyle(Page.secondary)
+                        }
+                        if let run = race.runs[todayKey] {
+                            Text("\(todayKey == race.date ? "Half marathon" : run.label.rawValue) · \(run.durationMin) min").foregroundStyle(Page.text)
+                        }
+                        if let reason = race.lastReason {
+                            Text(reason).font(.subheadline).foregroundStyle(Page.secondary)
+                        } else if let note = race.fitnessNote {
+                            Text(note).font(.subheadline).foregroundStyle(race.goalOutOfReach ? Theme.warning : Page.secondary)
+                        }
+                    }
+                    .foregroundStyle(Page.text)
+                    .padding(20).panel()
+                }
+                .buttonStyle(.plain)
+            }
+        } else {
+            NavigationLink { RaceSetupView().clearsDock() } label: {
+                HStack {
+                    Text("Set a half marathon").foregroundStyle(Page.text)
+                    Spacer()
+                    Image(systemName: "chevron.right").font(.footnote.bold()).foregroundStyle(Page.tertiary)
+                }
+                .padding(20).panel()
+            }
+            .buttonStyle(.plain)
         }
     }
 
@@ -185,7 +230,7 @@ struct DayScreen: View {
         let liftDay = db.day(slot?.liftDayId)
         let exercises = liftDay.map { db.exercises(of: $0.id) } ?? []
         let done = db.doneDates.union(connections.runDates).contains(date)
-        let title = liftDay?.name ?? slot?.run?.label.rawValue ?? "Rest day"
+        let title = liftDay?.name ?? (date == db.race?.date ? "Half marathon" : slot?.run?.label.rawValue) ?? "Rest day"
 
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
@@ -232,14 +277,19 @@ struct DayScreen: View {
                             PropertyRow(icon: "gauge.with.dots.needle.33percent", label: "Effort") { Text(run.label.effort) }
                             PropertyRow(icon: "heart", label: "Heart rate") { Text("\(zoneLabel(run.hrZoneMin, run.hrZoneMax)) bpm") }
                             if run.label.isEasy {
-                                PropertyRow(icon: "location", label: "Distance") { Text("About \(Zone2.milesLabel(run.durationMin))") }
+                                let advice = week.map { RunCoach.advice(run, date: date, schedule: $0, runs: connections.runs, followPlan: db.raceActive(on: date)) }
+                                PropertyRow(icon: "location", label: "Distance") {
+                                    Text("About \(milesMatchingPace(advice?.pace, minutes: run.durationMin, race: db.raceActive(on: date), runs: connections.runs, today: todayKey))")
+                                }
                             }
                         }
                         if let notes = run.notes { Text(notes).font(.subheadline).foregroundStyle(Page.text) }
                         if let logged = connections.run(on: date) {
                             PropertyRow(icon: "checkmark", label: "Done") { Text(logged.summary) }
                         } else if let week {
-                            RunCoachRow(advice: RunCoach.advice(run, date: date, schedule: week, runs: connections.runs))
+                            let advice = RunCoach.advice(run, date: date, schedule: week, runs: connections.runs,
+                                                         followPlan: db.raceActive(on: date))
+                            RunCoachRow(advice: advice)
                         }
                     }
                 }
@@ -516,6 +566,28 @@ private struct CalendarKey: View {
             Text(label)
         }
     }
+}
+
+/// Distance that matches the pace on the same page. Falls back to the Zone 2 estimate.
+func milesMatchingPace(_ pace: String?, minutes: Int, race: Bool, runs: [RunActivity], today: String) -> String {
+    if let pace, let mid = midpointPace(pace), mid > 0 {
+        return String(format: "%.1f mi", Double(minutes) / mid)
+    }
+    if race, let easy = RacePlanner.fitness(runs: runs, today: today).easyPace, easy > 0 {
+        return String(format: "%.1f mi", Double(minutes) / easy)
+    }
+    return Zone2.milesLabel(minutes)
+}
+
+/// "9:17–9:32 /mi" → 9.4 minutes per mile.
+func midpointPace(_ text: String) -> Double? {
+    let clocks = text.split(whereSeparator: { !$0.isNumber && $0 != ":" }).compactMap { part -> Double? in
+        let bits = part.split(separator: ":")
+        guard bits.count == 2, let m = Double(bits[0]), let s = Double(bits[1]) else { return nil }
+        return m + s / 60
+    }
+    guard !clocks.isEmpty else { return nil }
+    return clocks.reduce(0, +) / Double(clocks.count)
 }
 
 /// 432 → "7h 12m".

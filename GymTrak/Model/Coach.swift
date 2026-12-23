@@ -439,7 +439,7 @@ struct RunAdvice: Equatable {
 enum RunCoach {
     /// What to aim for on a planned run, from the runs Apple Health already logged.
     static func advice(_ rx: RunPrescription, date: String, deload: Bool = false,
-                       schedule: ProgramWeek?, runs: [RunActivity]) -> RunAdvice {
+                       schedule: ProgramWeek?, runs: [RunActivity], followPlan: Bool = false) -> RunAdvice {
         let past = runs.filter { $0.date < date && $0.minutes >= 8 }.sorted { $0.start > $1.start }
         let labeled = past.map { ($0, label(for: $0, schedule: schedule)) }
         let same = labeled.filter { $0.1 == rx.label }.map(\.0).prefix(4)
@@ -474,7 +474,11 @@ enum RunCoach {
             let base = last.minutes
             var target: Double
             var why: String
-            if deload { target = base * 0.8; why = "Deload week. Shorter, easy." }
+            if followPlan {
+                target = Double(rx.durationMin)
+                why = hrHigh ? "HR ran \(Int(last.avgHR!)) last time. Hold, go slower." : (rx.notes ?? "Race plan.")
+            }
+            else if deload { target = base * 0.8; why = "Deload week. Shorter, easy." }
             else if hrHigh { target = base; why = "HR ran \(Int(last.avgHR!)) last time. Hold, go slower." }
             else if bigWeek { target = base; why = "Big week already. Hold." }
             else { target = min(base * 1.1, base + 10); why = "Last was \(Int(base.rounded())) min in zone. Add a little." }
@@ -499,7 +503,7 @@ enum RunCoach {
             default: return easyPace - 1.75
             }
         }()
-        let m = deload ? round5(Double(rx.durationMin) * 0.8) : rx.durationMin
+        let m = followPlan ? rx.durationMin : (deload ? round5(Double(rx.durationMin) * 0.8) : rx.durationMin)
         switch rx.label {
         case .intervals:
             cues = ["10 min easy warm-up.", "Hard reps, easy jog between.", "Stop if form breaks."]
@@ -509,7 +513,8 @@ enum RunCoach {
             cues = ["Warm up well.", "Even splits. Kick the last 400 m.", "Cap HR \(rx.hrHardCap)."]
         }
         let why: String
-        if deload { why = "Deload week. Ease off." }
+        if followPlan { why = rx.notes ?? "Race plan." }
+        else if deload { why = "Deload week. Ease off." }
         else if let last = same.first { why = "Last: \(last.summary)." }
         else { why = easyPace == nil ? "No runs synced yet. Go by feel." : "Pace set from your easy runs." }
         return RunAdvice(target: "\(m) min", range: nil, pace: hardPace.map { paceRange($0, -0.08, 0.08) }, why: why, cues: cues)

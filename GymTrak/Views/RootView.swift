@@ -54,6 +54,7 @@ struct RootView: View {
                 withAnimation(.easeInOut(duration: 0.3)) { loading = false }
             }
             await refreshed
+            store.mutate { $0.refreshRace(runs: connections.runs, recovery: connections.recovery) }
             refreshOutputs()
         }
     }
@@ -106,7 +107,10 @@ struct RootView: View {
             }
         }
         .onChange(of: store.db.maxUpdatedAt) { refreshOutputs() }
-        .onChange(of: connections.runs.count) { refreshOutputs() }
+        .onChange(of: connections.runs.count) {
+            store.mutate { $0.refreshRace(runs: connections.runs, recovery: connections.recovery) }
+            refreshOutputs()
+        }
         .onChange(of: rest.endsAt) {
             syncLiveRest()
         }

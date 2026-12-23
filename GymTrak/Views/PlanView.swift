@@ -52,6 +52,19 @@ struct PlanView: View {
                             }
                         } icon: { Image(systemName: "calendar").foregroundStyle(Page.secondary) }
                     }.listRowBackground(Page.fill)
+                    NavigationLink { RacePlanView().clearsDock() } label: {
+                        Label {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("Half marathon")
+                                if let race = db.race, race.isActive(on: DateKey.key(Date())) {
+                                    Text("\(DateKey.label(race.date, "MMM d")) · \(max(0, RacePlanner.dayCount(from: DateKey.key(Date()), to: race.date))) days")
+                                        .font(.subheadline).foregroundStyle(Page.secondary)
+                                } else {
+                                    Text("Set a race").font(.subheadline).foregroundStyle(Page.secondary)
+                                }
+                            }
+                        } icon: { Image(systemName: "flag.checkered").foregroundStyle(Page.secondary) }
+                    }.listRowBackground(Page.fill)
                 }
                 let archived = db.sortedDays.filter(\.isArchived)
                 if !archived.isEmpty {
