@@ -198,8 +198,7 @@ enum RacePlanner {
         var built = generate(startedOn: startedOn, today: today, raceDate: raceDate,
                              goalSeconds: goalSeconds ?? suggestion?.seconds,
                              fitness: fit, baseWeekly: baseWeekly, baseLongest: baseLongest, basePace: basePace,
-                             qualityBumpMin: bump, runs: runs, holdLong: previous != nil && missedLongRun(today: today, previous: previous, runs: runs),
-                             template: template, days: days)
+                             qualityBumpMin: bump, runs: runs, previous: previous, template: template, days: days)
         if let previous {
             for (date, rx) in previous.runs where date < today { built[date] = rx }
         }
@@ -218,7 +217,7 @@ enum RacePlanner {
 
     static func generate(startedOn: String, today: String, raceDate: String, goalSeconds: Int?,
                          fitness: RunFitness, baseWeekly: Double, baseLongest: Double, basePace: Double,
-                         qualityBumpMin: Int, runs: [RunActivity], holdLong: Bool, template: ProgramWeek, days: [Day]) -> [String: RunPrescription] {
+                         qualityBumpMin: Int, runs: [RunActivity], previous: RaceGoal?, template: ProgramWeek, days: [Day]) -> [String: RunPrescription] {
         let pace = basePace
         let hardPace = fitness.hardPace ?? max(6.5, pace - 1.4)
         let racePace = goalSeconds.map { Double($0) / 60 / halfMiles } ?? predictedHalfSeconds(fitness).map { Double($0) / 60 / halfMiles }
@@ -228,7 +227,7 @@ enum RacePlanner {
         let startMonday = DateKey.mondayKey(DateKey.date(startedOn))
         let daysLeft = dayCount(from: startedOn, to: raceDate)
         let longCap = min(longMilesCap, baseLongest + longGainCap(daysLeft: daysLeft))
-        let recentLongest = completedLongest(runs: runs, today: today, fallback: baseLongest)
+        let historyLongest = runs.filter { $0.date < startedOn && $0.date >= DateKey.addDays(startedOn, -28) && $0.miles > 0.4 }.map(\.miles).max() ?? baseLongest
 
         var out: [String: RunPrescription] = [:]
         var date = startedOn
@@ -237,7 +236,9 @@ enum RacePlanner {
         var lastBuildLong = baseLongest
         var peakLong = baseLongest
         var previousWasCutback = false
-        var holdNextLong = holdLong
+        var missedLongStreak = 0
+        var claimed: Set<String> = []
+        var observedLongs: Set<String> = []
 
         while date <= raceDate {
             let monday = DateKey.mondayKey(DateKey.date(date))
@@ -246,6 +247,62 @@ enum RacePlanner {
             let taperStart = DateKey.addDays(raceDate, -taperDays)
             let taperWeek = monday < raceDate && taperStart <= weekEnd
             let cutback = !taperWeek && weekIndex > 0 && (weekIndex + 1) % 4 == 0
+            let longDate = longDate(inWeekStarting: monday, longDow: longDow, startedOn: startedOn, raceDate: raceDate)
+
+            // Finished long runs set the build level. A miss stays in effect after the note expires.
+            if let longDate, longDate < today, !observedLongs.contains(longDate) {
+                observedLongs.insert(longDate)
+                let plannedMiles = previous?.runs[longDate].map { Double($0.durationMin) / pace } ?? lastBuildLong
+                let hit = matchedRun(on: longDate, runs: runs, claimed: &claimed)
+                let taperLong = dayCount(from: longDate, to: raceDate) <= taperDays
+                if taperLong {
+                    // Taper longs do not move the build level.
+                } else if cutback {
+                    previousWasCutback = true
+                    if hit == nil { missedLongStreak += 1 } else { missedLongStreak = 0 }
+                } else if let hit {
+                    let short = hit.miles < plannedMiles * 0.75
+                    if short {
+                        missedLongStreak += 1
+                        lastBuildLong = min(lastBuildLong, hit.miles)
+                    } else {
+                        missedLongStreak = 0
+                        // A longer-than-planned run cannot raise the build past the normal step.
+                        let step = weekIndex == 0 ? lastBuildLong : lastBuildLong + longIncreaseCap
+                        lastBuildLong = min(max(hit.miles, weekIndex == 0 ? baseLongest : lastBuildLong), step, longCap)
+                    }
+                    peakLong = max(peakLong, lastBuildLong)
+                    previousWasCutback = false
+                } else {
+                    missedLongStreak += 1
+                    previousWasCutback = false
+                }
+            }
+
+            // A finished full week sets the weekly level from miles actually run.
+            if weekEnd < today, monday >= startedOn, !taperWeek, !cutback {
+                let done = completedMiles(runs: runs, monday: monday, weekEnd: weekEnd, planned: previous)
+                let plannedWeek = previous.map { plannedMiles($0, monday: monday, weekEnd: weekEnd, raceDate: raceDate, easyPace: pace, hardPace: hardPace) } ?? lastBuildBudget
+                var weekClaim: Set<String> = []
+                let longHit = longDate.flatMap { matchedRun(on: $0, runs: runs, claimed: &weekClaim) }
+                let plannedLong = longDate.flatMap { previous?.runs[$0] }.map { Double($0.durationMin) / pace } ?? lastBuildLong
+                let longShort = longDate.map { $0 < today } == true && (longHit == nil || (longHit?.miles ?? 0) < plannedLong * 0.75)
+                let othersDone = done >= max(0, plannedWeek - plannedLong) * 0.7
+                if done < max(plannedWeek, 1) * 0.85, !(longShort && othersDone) {
+                    // The week itself was missed or cut short. Grow from what was run.
+                    lastBuildBudget = max(done, 3)
+                    prevBudget = lastBuildBudget
+                } else if !longShort {
+                    lastBuildBudget = max(done, plannedWeek)
+                    prevBudget = lastBuildBudget
+                } else {
+                    // Only the long run was short. Keep the week from snapping back up, and do not collapse it.
+                    lastBuildBudget = max(lastBuildBudget, done)
+                    prevBudget = lastBuildBudget
+                }
+            } else if weekEnd < today, cutback {
+                previousWasCutback = true
+            }
 
             var budget: Double
             if taperWeek {
@@ -254,21 +311,14 @@ enum RacePlanner {
                 budget = lastBuildBudget * cutbackShare
             } else if previousWasCutback {
                 budget = lastBuildBudget * (1 + weeklyIncreaseCap)
+            } else if weekIndex == 0 {
+                budget = baseWeekly
             } else {
-                budget = min(baseWeekly * pow(1 + weeklyIncreaseCap, Double(weekIndex)), prevBudget * (1 + weeklyIncreaseCap))
+                budget = min(baseWeekly * pow(1 + weeklyIncreaseCap, Double(weekIndex)), prevBudget * (1 + weeklyIncreaseCap), lastBuildBudget * (1 + weeklyIncreaseCap))
             }
 
-            // A finished week with almost no running grows from what was actually done.
-            // Missing only the long run does not count as a missed week.
-            let prevEnd = DateKey.addDays(monday, -1)
-            if prevEnd < today, prevEnd >= startedOn {
-                let from = mondayOf(prevEnd)
-                let done = miles(runs: runs, from: from, to: prevEnd)
-                let sessions = Set(runs.filter { $0.date >= from && $0.date <= prevEnd && $0.miles > 0.4 }.map(\.date)).count
-                if sessions <= 1, done < prevBudget * 0.6 {
-                    budget = min(budget, max(done, 3) * (1 + weeklyIncreaseCap))
-                }
-            }
+            let ceiling = longCeiling(runs: runs, today: today, startedOn: startedOn, historyLongest: historyLongest,
+                                      missedLongStreak: missedLongStreak, previousWasCutback: previousWasCutback, lastBuildLong: lastBuildLong)
 
             var weekSessions: [(String, RunLabel, Double, Bool)] = []
             var cursor = monday
@@ -284,23 +334,17 @@ enum RacePlanner {
                     if dow == longDow {
                         var target: Double
                         if taper {
-                            target = min(peakLong * 0.60, max(2.5, recentLongest))
+                            target = min(max(2.5, peakLong * 0.60), max(2.5, lastBuildLong))
                         } else if cutback {
                             target = lastBuildLong * cutbackShare
                         } else if weekIndex == 0 {
-                            target = min(baseLongest, recentLongest)
-                        } else if previousWasCutback {
-                            target = lastBuildLong + longIncreaseCap
+                            target = baseLongest
                         } else {
                             target = lastBuildLong + longIncreaseCap
                         }
-                        // After a missed or short long run, the next one stays close to what was actually run.
-                        if holdNextLong && !taper && cursor >= today {
-                            target = min(target, recentLongest + longIncreaseCap)
-                            holdNextLong = false
-                        }
+                        if !taper { target = min(target, ceiling + longIncreaseCap) }
                         target = min(target, longCap, budget * longWeekShare)
-                        if !taper && !cutback { lastBuildLong = target }
+                        if !taper && !cutback && cursor >= today { lastBuildLong = target }
                         peakLong = max(peakLong, taper || cutback ? peakLong : target)
                         weekSessions.append((cursor, .long, target, taper))
                     } else if dow == qualityDow && !taper && !cutback && left > 4 {
@@ -330,16 +374,65 @@ enum RacePlanner {
                 let p = s.1.isEasy ? pace : hardPace
                 return sum + Double(RunCoach.round5(s.2 * p)) / p
             }
-            prevBudget = planned > 0 ? planned : budget
-            if !taperWeek && !cutback {
-                lastBuildBudget = prevBudget
-                previousWasCutback = false
-            } else if cutback {
-                previousWasCutback = true
+            if weekEnd >= today {
+                prevBudget = planned > 0 ? planned : budget
+                if !taperWeek && !cutback {
+                    lastBuildBudget = prevBudget
+                    previousWasCutback = false
+                } else if cutback {
+                    previousWasCutback = true
+                }
             }
             date = DateKey.addDays(weekEnd, 1)
         }
         return out
+    }
+
+    private static func longDate(inWeekStarting monday: String, longDow: Dow, startedOn: String, raceDate: String) -> String? {
+        var cursor = monday
+        let end = DateKey.addDays(monday, 6)
+        while cursor <= end {
+            if DateKey.dow(DateKey.date(cursor)) == longDow, cursor >= startedOn, cursor < raceDate { return cursor }
+            cursor = DateKey.addDays(cursor, 1)
+        }
+        return nil
+    }
+
+    /// Longest completed run the next long run may grow from.
+    private static func longCeiling(runs: [RunActivity], today: String, startedOn: String, historyLongest: Double,
+                                    missedLongStreak: Int, previousWasCutback: Bool, lastBuildLong: Double) -> Double {
+        if missedLongStreak >= 2 {
+            let recent = runs.filter { $0.date < today && $0.date >= DateKey.addDays(today, -21) && $0.miles > 0.4 }.map(\.miles).max()
+            return recent ?? historyLongest
+        }
+        if previousWasCutback { return lastBuildLong }
+        let sinceStart = runs.filter { $0.date < today && $0.date >= startedOn && $0.miles > 0.4 }.map(\.miles).max() ?? 0
+        return max(historyLongest, sinceStart, lastBuildLong)
+    }
+
+    private static func completedMiles(runs: [RunActivity], monday: String, weekEnd: String, planned: RaceGoal?) -> Double {
+        var total = 0.0
+        var counted: Set<String> = []
+        var claimed: Set<String> = []
+        if let planned {
+            for day in planned.runs.keys.sorted() where day >= monday && day <= weekEnd {
+                if let hit = matchedRun(on: day, runs: runs, claimed: &claimed) {
+                    total += hit.miles
+                    counted.insert(hit.id)
+                }
+            }
+        }
+        for run in runs where run.date >= monday && run.date <= weekEnd && !counted.contains(run.id) {
+            total += run.miles
+        }
+        return total
+    }
+
+    private static func plannedMiles(_ race: RaceGoal, monday: String, weekEnd: String, raceDate: String, easyPace: Double, hardPace: Double) -> Double {
+        race.runs.filter { $0.key >= monday && $0.key <= weekEnd && $0.key != raceDate }.reduce(0) { sum, item in
+            let pace = item.value.label.isEasy ? easyPace : hardPace
+            return sum + Double(item.value.durationMin) / pace
+        }
     }
 
     static func mondayOf(_ day: String) -> String { DateKey.mondayKey(DateKey.date(day)) }

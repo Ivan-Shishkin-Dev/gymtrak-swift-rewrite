@@ -459,6 +459,167 @@ import Testing
         #expect((s.race?.qualityBumpMin ?? 0) == 0)
     }
 
+    struct Replay {
+        var longs: [(String, Int)]
+        var runs: [RunActivity]
+        var race: RaceGoal
+    }
+
+    /// Refresh every day, completing the prescription unless that date is skipped.
+    /// `halfLong` logs half the planned long-run miles. `missedWeekMonday` skips that whole week.
+    func replay(missedLongs: Set<String> = [], halfLong: String? = nil, missedWeekMonday: String? = nil) -> Replay {
+        let history = DemoRuns.halfPrep(today: today)
+        var s = snap()
+        s.saveRace(date: raceDay, goalSeconds: nil, runs: history, recovery: .init(), today: today)
+        var runs = history
+        var longs: [(String, Int)] = []
+        var day = today
+        while day <= raceDay {
+            if day != today { s.refreshRace(runs: runs, recovery: .init(), today: day) }
+            let race = s.race!
+            let easy = race.baseEasyPace ?? 11
+            let hard = RacePlanner.fitness(runs: history, today: today).hardPace ?? max(6.5, easy - 1.4)
+            if let rx = race.runs[day], rx.label == .long {
+                longs.append((day, rx.durationMin))
+            }
+            let inMissedWeek = missedWeekMonday.map { day >= $0 && day <= DateKey.addDays($0, 6) } ?? false
+            if !inMissedWeek, day != raceDay, let rx = race.runs[day], !missedLongs.contains(day) {
+                let pace = rx.label.isEasy ? easy : hard
+                var miles = Double(rx.durationMin) / pace
+                if halfLong == day { miles *= 0.5 }
+                runs.append(run(day, miles: miles, minutes: miles * pace, hr: rx.label.isEasy ? 134 : 160))
+            }
+            day = DateKey.addDays(day, 1)
+        }
+        return Replay(longs: longs, runs: runs, race: s.race!)
+    }
+
+    func assertLongRunsStayWithinCompleted(_ replay: Replay, missedLongs: Set<String>, halfLong: String? = nil) {
+        let easy = replay.race.baseEasyPace ?? 11
+        let taperStart = DateKey.addDays(raceDay, -RacePlanner.taperDays)
+        let historyLongest = DemoRuns.halfPrep(today: today).map(\.miles).max() ?? 6
+        var missedStreak = 0
+        var preCutback = historyLongest
+        var previousLongWasCutback = false
+        for (date, minutes) in replay.longs where date < taperStart {
+            let miles = Double(minutes) / easy
+            let completedBefore = replay.runs.filter { $0.date < date && $0.miles > 0.4 }
+            let sinceStartOrHistory = max(historyLongest, completedBefore.filter { $0.date >= DateKey.addDays(today, -28) }.map(\.miles).max() ?? 0)
+            let recent = completedBefore.filter { $0.date >= DateKey.addDays(date, -21) }.map(\.miles).max() ?? historyLongest
+            let ceiling: Double
+            if missedStreak >= 2 {
+                ceiling = recent
+            } else if previousLongWasCutback {
+                ceiling = preCutback
+            } else {
+                ceiling = sinceStartOrHistory
+            }
+            #expect(miles <= ceiling + RacePlanner.longIncreaseCap + 0.65)
+            let missed = missedLongs.contains(date) || halfLong == date
+            if missed {
+                missedStreak += 1
+                previousLongWasCutback = false
+            } else {
+                let cutback = minutes <= Int((preCutback * 0.85) * easy) && date > today
+                if cutback {
+                    previousLongWasCutback = true
+                } else {
+                    preCutback = max(preCutback, miles)
+                    previousLongWasCutback = false
+                }
+                missedStreak = 0
+            }
+        }
+    }
+
+    func assertReplayWeeklyCap(_ replay: Replay) {
+        let easy = replay.race.baseEasyPace ?? 11
+        let hard = RacePlanner.fitness(runs: DemoRuns.halfPrep(today: today), today: today).hardPace ?? 9
+        let startMonday = DateKey.mondayKey(DateKey.date(today))
+        var monday = DateKey.addDays(startMonday, 7)
+        var previous = max(RacePlanner.weekMiles(replay.race.runs, monday: startMonday, raceDate: raceDay, easyPace: easy, hardPace: hard),
+                           replay.race.baseWeeklyMiles ?? 0)
+        var beforeCutback = previous
+        var lastCutback = false
+        while monday < raceDay {
+            let weekIndex = RacePlanner.dayCount(from: startMonday, to: monday) / 7
+            let taper = DateKey.addDays(monday, 6) >= DateKey.addDays(raceDay, -RacePlanner.taperDays)
+            let cutback = (weekIndex + 1) % 4 == 0 && !taper
+            let total = RacePlanner.weekMiles(replay.race.runs, monday: monday, raceDate: raceDay, easyPace: easy, hardPace: hard)
+            if !taper && total > 0 && previous > 0 {
+                if cutback {
+                    #expect(total < previous + 0.2)
+                    beforeCutback = previous
+                    lastCutback = true
+                } else if lastCutback {
+                    #expect(total <= beforeCutback * (1 + RacePlanner.weeklyIncreaseCap) + 0.4)
+                    lastCutback = false
+                } else {
+                    #expect(total <= previous * (1 + RacePlanner.weeklyIncreaseCap) + 0.4)
+                }
+            }
+            if total > 0 { previous = total }
+            monday = DateKey.addDays(monday, 7)
+        }
+    }
+
+    @Test func dayByDayNoMissesKeepsTheBuild() {
+        let result = replay()
+        #expect(Array(result.longs.map(\.1).prefix(7)) == [60, 70, 80, 60, 90, 100, 110])
+        #expect((result.longs.last?.1 ?? 999) < 110)
+        assertLongRunsStayWithinCompleted(result, missedLongs: [])
+        assertReplayWeeklyCap(result)
+    }
+
+    @Test func dayByDayMissedJanuary2DoesNotSnapBack() {
+        let missed: Set<String> = ["2027-01-02"]
+        let result = replay(missedLongs: missed)
+        let jan23 = result.longs.first { $0.0 == "2027-01-23" }?.1
+        #expect(jan23 != nil && jan23! <= 85)
+        #expect(result.longs.first { $0.0 == "2027-01-09" }?.1 ?? 999 <= 75)
+        assertLongRunsStayWithinCompleted(result, missedLongs: missed)
+        assertReplayWeeklyCap(result)
+    }
+
+    @Test func dayByDayTwoMissedLongsRestartFromRecentRunning() {
+        let missed: Set<String> = ["2027-01-02", "2027-01-09"]
+        let result = replay(missedLongs: missed)
+        let jan23 = result.longs.first { $0.0 == "2027-01-23" }?.1 ?? 999
+        let jan30 = result.longs.first { $0.0 == "2027-01-30" }?.1 ?? 999
+        #expect(jan23 <= 75)
+        #expect(jan30 <= jan23 + 15)
+        assertLongRunsStayWithinCompleted(result, missedLongs: missed)
+        assertReplayWeeklyCap(result)
+    }
+
+    @Test func dayByDayMissedJanuary16And23DoesNotJump() {
+        let missed: Set<String> = ["2027-01-16", "2027-01-23"]
+        let result = replay(missedLongs: missed)
+        let feb6 = result.longs.first { $0.0 == "2027-02-06" }?.1 ?? 999
+        #expect(feb6 <= 100)
+        assertLongRunsStayWithinCompleted(result, missedLongs: missed)
+        assertReplayWeeklyCap(result)
+    }
+
+    @Test func dayByDayMissedWeekGrowsFromWhatWasRun() {
+        let result = replay(missedWeekMonday: "2026-12-28")
+        let easy = result.race.baseEasyPace ?? 11
+        let hard = RacePlanner.fitness(runs: DemoRuns.halfPrep(today: today), today: today).hardPace ?? 9
+        let next = RacePlanner.weekMiles(result.race.runs, monday: "2027-01-04", raceDate: raceDay, easyPace: easy, hardPace: hard)
+        #expect(next <= 8)
+        assertLongRunsStayWithinCompleted(result, missedLongs: ["2027-01-02"])
+        assertReplayWeeklyCap(result)
+    }
+
+    @Test func dayByDayHalfLongRunHoldsTheNextOne() {
+        let result = replay(halfLong: "2027-01-02")
+        #expect(result.longs.first { $0.0 == "2027-01-09" }?.1 ?? 999 <= 75)
+        let jan23 = result.longs.first { $0.0 == "2027-01-23" }?.1 ?? 999
+        #expect(jan23 <= 85)
+        assertLongRunsStayWithinCompleted(result, missedLongs: [], halfLong: "2027-01-02")
+        assertReplayWeeklyCap(result)
+    }
+
     @Test func handPickedOneMonthRaceStillBuilds() {
         var s = snap()
         s.saveRace(date: oneMonth, goalSeconds: nil, runs: fitRuns(), recovery: .init(), today: today)
