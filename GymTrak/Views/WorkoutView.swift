@@ -552,10 +552,10 @@ struct WorkoutView: View {
                     .contentShape(Rectangle())
             }
             .accessibilityLabel("\(label), \(load.isEmpty ? "no load" : load)")
-            if !item.warmup {
-                Menu {
-                    Button("Edit weight", systemImage: "scalemass") { loadTarget = .init(row: st, ex: ex) }
-                    Button("Edit reps", systemImage: "number") { repsTarget = .init(row: st, ex: ex) }
+            Menu {
+                Button("Edit weight", systemImage: "scalemass") { loadTarget = .init(row: st, ex: ex) }
+                Button("Edit reps", systemImage: "number") { repsTarget = .init(row: st, ex: ex) }
+                if !item.warmup {
                     if st.setIndex == 0 {
                         Section("Reps left") {
                             Picker("Reps left", selection: Binding(get: { st.rir ?? -1 }, set: { n in
@@ -569,12 +569,12 @@ struct WorkoutView: View {
                     Button(st.isDone ? "Undo completion to remove" : "Remove set", systemImage: "minus.circle", role: .destructive) {
                         removal = .set(st)
                     }.disabled(st.isDone || count == 1)
-                } label: {
-                    Image(systemName: "ellipsis").font(.footnote.weight(.semibold)).foregroundStyle(Page.secondary)
-                        .frame(width: 36, height: 44).contentShape(Rectangle())
                 }
-                .accessibilityLabel("\(ex.name) set \(number) options")
+            } label: {
+                Image(systemName: "ellipsis").font(.footnote.weight(.semibold)).foregroundStyle(Page.secondary)
+                    .frame(width: 36, height: 44).contentShape(Rectangle())
             }
+            .accessibilityLabel(item.warmup ? "\(ex.name) warm-up \(number) options" : "\(ex.name) set \(number) options")
         }
         .buttonStyle(.plain)
         .opacity(st.isDone ? 0.72 : 1)

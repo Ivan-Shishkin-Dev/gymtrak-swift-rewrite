@@ -779,6 +779,21 @@ struct WarmupTests {
         #expect(other.warmups(of: id2).isEmpty)
     }
 
+    @Test func editingWarmupRepsUpdatesThatRowAndPersists() throws {
+        var (snap, day) = fixture()
+        let id = snap.startSession(day: day)
+        let warm = snap.warmups(of: id).sorted { $0.setIndex < $1.setIndex }
+        let workingReps = snap.sets(of: id).filter { $0.exerciseId == "press" }.sorted { $0.setIndex < $1.setIndex }.map(\.reps)
+        snap.updateSetLoad(warm[0].id, weight: warm[0].weight, reps: "× 12")
+        let updated = snap.warmups(of: id).sorted { $0.setIndex < $1.setIndex }
+        #expect(updated[0].reps == "× 12")
+        #expect(updated[0].weight == warm[0].weight)
+        #expect(updated[1].reps == warm[1].reps)
+        #expect(snap.sets(of: id).filter { $0.exerciseId == "press" }.sorted { $0.setIndex < $1.setIndex }.map(\.reps) == workingReps)
+        snap = try JSONDecoder().decode(Snapshot.self, from: JSONEncoder().encode(snap))
+        #expect(snap.warmups(of: id).sorted { $0.setIndex < $1.setIndex }.first?.reps == "× 12")
+    }
+
     @Test func coachIgnoresWarmupsAndFinishRemembersThem() {
         var (snap, day) = fixture()
         let id = snap.startSession(day: day)
