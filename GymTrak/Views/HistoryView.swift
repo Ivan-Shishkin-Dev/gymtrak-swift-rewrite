@@ -37,9 +37,17 @@ struct HistoryView: View {
                             Metric(title: "Avg lift", value: s.avgWorkoutMinutes.map { "\(Int($0.rounded()))m" } ?? "—")
                         }
                     }
-                    PrimaryButton(title: "Exercise trends", icon: "chart.line.uptrend.xyaxis", muted: true) {
-                        trends = true
+                    Button { trends = true } label: {
+                        HStack {
+                            Label("Exercise trends", systemImage: "chart.line.uptrend.xyaxis")
+                            Spacer()
+                            Image(systemName: "chevron.right").font(.footnote.bold()).foregroundStyle(Page.tertiary)
+                        }
+                        .foregroundStyle(Page.text)
+                        .padding(.vertical, 14)
+                        .contentShape(Rectangle())
                     }
+                    .buttonStyle(.plain)
                     PageSection("Activity") {
                         if entries.isEmpty {
                             Text("Nothing this week.").foregroundStyle(Page.secondary).padding(.vertical, 8)
@@ -55,10 +63,12 @@ struct HistoryView: View {
                 }
                 .padding(.horizontal, 20)
                 .padding(.top, 4)
-                .padding(.bottom, 24)
+                .padding(.bottom, 36)
             }
+            .safeAreaPadding(.bottom, 12)
             .background(Page.bg)
             .topLeftTitle("History")
+            .clearsDock()
             .sheet(isPresented: $trends) { TrendBrowser() }
             .navigationDestination(for: SessionRef.self) { SessionDetailView(sessionId: $0.id).clearsDock() }
             .navigationDestination(for: RunRef.self) { RunDetailView(runId: $0.id).clearsDock() }
@@ -111,7 +121,6 @@ struct SessionDetailView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
                     VStack(alignment: .leading, spacing: 0) {
-                        Text(title).font(.system(size: 34, weight: .bold)).foregroundStyle(Page.text).padding(.bottom, 10)
                         PropertyRow(icon: "calendar", label: "Date") { Text(DateKey.label(session.slotDate, "EEEE, MMMM d")) }
                         let total = db.sets.filter { $0.sessionId == sessionId }.count
                         let o = db.outcome(sessionId)
@@ -153,10 +162,8 @@ struct SessionDetailView: View {
             }
             .background(Page.bg)
             .navigationTitle(title)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar(removing: .title)
+            .navigationBarTitleDisplayMode(.large)
             .toolbarBackground(Page.bg, for: .navigationBar)
-            .toolbarBackgroundVisibility(.visible, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
@@ -193,7 +200,6 @@ struct RunDetailView: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(title).font(.system(size: 34, weight: .bold)).foregroundStyle(Page.text).padding(.bottom, 10)
                     PropertyRow(icon: "calendar", label: "Date") { Text(DateKey.label(run.date, "EEEE, MMMM d")) }
                     if run.miles > 0 {
                         PropertyRow(icon: "location", label: "Distance") { Text(String(format: "%.2f mi", run.miles)) }
@@ -224,10 +230,8 @@ struct RunDetailView: View {
             }
             .background(Page.bg)
             .navigationTitle(title)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar(removing: .title)
+            .navigationBarTitleDisplayMode(.large)
             .toolbarBackground(Page.bg, for: .navigationBar)
-            .toolbarBackgroundVisibility(.visible, for: .navigationBar)
         } else {
             ContentUnavailableView("Run not found", systemImage: "questionmark")
         }

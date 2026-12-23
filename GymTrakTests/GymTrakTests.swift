@@ -112,6 +112,19 @@ struct SessionTests {
         #expect(snap.sets(of: id).count == 2)
     }
 
+    @Test func laterSetsFollowTheSetYouJustChanged() {
+        var (snap, day) = fixture()
+        let id = snap.startSession(day: day)
+        let sets = snap.sets(of: id).sorted { $0.setIndex < $1.setIndex }
+        snap.updateSetLoad(sets[0].id, weight: "105 lb", reps: "× 5")
+        #expect(snap.anySet(sets[1].id)?.weight == "90 lb")
+        #expect(snap.anySet(sets[1].id)?.reps == "× 6")
+        snap.updateSetLoad(sets[1].id, weight: "", reps: "")
+        snap.updateSetLoad(sets[0].id, weight: "110 lb", reps: "× 8")
+        #expect(snap.anySet(sets[1].id)?.weight == "110 lb")
+        #expect(snap.anySet(sets[1].id)?.reps == "× 8")
+    }
+
     @Test func reopenKeepsUnfinishedRows() {
         var (snap, day) = fixture()
         let id = snap.startSession(day: day)
@@ -764,6 +777,21 @@ struct WarmupTests {
         let id2 = other.startSession(day: d2)
         other.skipWarmups(id2, exerciseId: "press")
         #expect(other.warmups(of: id2).isEmpty)
+    }
+
+    @Test func editingWarmupRepsUpdatesThatRowAndPersists() throws {
+        var (snap, day) = fixture()
+        let id = snap.startSession(day: day)
+        let warm = snap.warmups(of: id).sorted { $0.setIndex < $1.setIndex }
+        let workingReps = snap.sets(of: id).filter { $0.exerciseId == "press" }.sorted { $0.setIndex < $1.setIndex }.map(\.reps)
+        snap.updateSetLoad(warm[0].id, weight: warm[0].weight, reps: "× 12")
+        let updated = snap.warmups(of: id).sorted { $0.setIndex < $1.setIndex }
+        #expect(updated[0].reps == "× 12")
+        #expect(updated[0].weight == warm[0].weight)
+        #expect(updated[1].reps == warm[1].reps)
+        #expect(snap.sets(of: id).filter { $0.exerciseId == "press" }.sorted { $0.setIndex < $1.setIndex }.map(\.reps) == workingReps)
+        snap = try JSONDecoder().decode(Snapshot.self, from: JSONEncoder().encode(snap))
+        #expect(snap.warmups(of: id).sorted { $0.setIndex < $1.setIndex }.first?.reps == "× 12")
     }
 
     @Test func coachIgnoresWarmupsAndFinishRemembersThem() {

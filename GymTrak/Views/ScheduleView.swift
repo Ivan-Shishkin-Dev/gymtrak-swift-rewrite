@@ -19,6 +19,8 @@ struct ScheduleView: View {
         .pageBackground()
         .navigationTitle("Schedule")
         .navigationBarTitleDisplayMode(.inline)
+        .clearsDock()
+        .safeAreaPadding(.bottom, 12)
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
                 Button("Save") {

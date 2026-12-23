@@ -56,6 +56,8 @@ struct SettingsView: View {
             }
             .pageBackground()
             .topLeftTitle("Settings")
+            .clearsDock()
+            .safeAreaPadding(.bottom, 12)
         }
     }
 
@@ -189,6 +191,7 @@ struct BackupsView: View {
         .pageBackground()
         .navigationTitle("Daily backups")
         .navigationBarTitleDisplayMode(.inline)
+        .clearsDock()
         .onAppear { copies = store.backups() }
         .confirmationDialog("Go back to \(target.map { DateKey.label($0.date, "MMM d") } ?? "this copy")?",
                             isPresented: Binding(get: { target != nil }, set: { if !$0 { target = nil } }), titleVisibility: .visible) {
