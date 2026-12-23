@@ -244,6 +244,7 @@ enum RacePlanner {
         var claimed: Set<String> = []
         var observedLongs: Set<String> = []
         var observedWeeks: Set<String> = []
+        var taperWeekNumber = 0
 
         while date <= raceDate {
             let monday = DateKey.mondayKey(DateKey.date(date))
@@ -324,7 +325,9 @@ enum RacePlanner {
 
             var budget: Double
             if taperWeek {
-                budget = min(prevBudget * 0.70, lastBuildBudget * 0.70)
+                // Step down from the last build week once per taper week, even after that week is over.
+                taperWeekNumber += 1
+                budget = lastBuildBudget * pow(0.70, Double(taperWeekNumber))
             } else if cutback && missedWeekStreak == 0 {
                 budget = lastBuildBudget * cutbackShare
             } else if previousWasCutback {

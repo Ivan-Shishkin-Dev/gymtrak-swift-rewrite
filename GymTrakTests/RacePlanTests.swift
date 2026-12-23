@@ -467,6 +467,7 @@ import Testing
     struct Replay {
         var longs: [(String, Int)]
         var weeks: [(String, Double)]
+        var prescriptions: [String: RunPrescription]
         var runs: [RunActivity]
         var race: RaceGoal
     }
@@ -480,6 +481,7 @@ import Testing
         var runs = history
         var longs: [(String, Int)] = []
         var weeks: [(String, Double)] = []
+        var prescriptions: [String: RunPrescription] = [:]
         var seenWeeks: Set<String> = []
         var day = today
         while day <= raceDay {
@@ -492,6 +494,7 @@ import Testing
                 seenWeeks.insert(monday)
                 weeks.append((monday, RacePlanner.weekMiles(race.runs, monday: monday, raceDate: raceDay, easyPace: easy, hardPace: hard)))
             }
+            if let rx = race.runs[day] { prescriptions[day] = rx }
             if let rx = race.runs[day], rx.label == .long {
                 longs.append((day, rx.durationMin))
             }
@@ -504,7 +507,14 @@ import Testing
             }
             day = DateKey.addDays(day, 1)
         }
-        return Replay(longs: longs, weeks: weeks, runs: runs, race: s.race!)
+        return Replay(longs: longs, weeks: weeks, prescriptions: prescriptions, runs: runs, race: s.race!)
+    }
+
+    func assertRaceWeekStepsDown(_ replay: Replay) {
+        let firstTaper = replay.weeks.first { $0.0 == "2027-02-08" }?.1 ?? 0
+        let raceWeek = replay.weeks.first { $0.0 == "2027-02-15" }?.1 ?? 999
+        #expect(firstTaper > 0)
+        #expect(raceWeek <= firstTaper * 0.75 + 0.15)
     }
 
     func assertLongRunsStayWithinCompleted(_ replay: Replay, missedLongs: Set<String>, halfLong: String? = nil) {
@@ -582,6 +592,7 @@ import Testing
         #expect((result.longs.last?.1 ?? 999) < 110)
         assertLongRunsStayWithinCompleted(result, missedLongs: [])
         assertReplayWeeklyCap(result)
+        assertRaceWeekStepsDown(result)
     }
 
     @Test func dayByDayMissedJanuary2DoesNotSnapBack() {
@@ -592,6 +603,7 @@ import Testing
         #expect(longMinutes(result, "2027-02-06") >= 95 && longMinutes(result, "2027-02-06") <= 105)
         assertLongRunsStayWithinCompleted(result, missedLongs: missed)
         assertReplayWeeklyCap(result)
+        assertRaceWeekStepsDown(result)
     }
 
     @Test func dayByDayTwoMissedLongsRestartFromRecentRunning() {
@@ -602,6 +614,7 @@ import Testing
         #expect(longMinutes(result, "2027-02-06") >= 85 && longMinutes(result, "2027-02-06") <= 95)
         assertLongRunsStayWithinCompleted(result, missedLongs: missed)
         assertReplayWeeklyCap(result)
+        assertRaceWeekStepsDown(result)
     }
 
     @Test func dayByDayMissedJanuary16And23DoesNotJump() {
@@ -612,6 +625,7 @@ import Testing
         #expect(longMinutes(result, "2027-02-06") >= 95 && longMinutes(result, "2027-02-06") <= 105)
         assertLongRunsStayWithinCompleted(result, missedLongs: missed)
         assertReplayWeeklyCap(result)
+        assertRaceWeekStepsDown(result)
     }
 
     @Test func dayByDayMissedWeekResumesFromTheLastCompletedWeek() {
@@ -625,6 +639,7 @@ import Testing
         #expect(jan4 >= 8)
         assertLongRunsStayWithinCompleted(result, missedLongs: ["2027-01-02"])
         assertReplayWeeklyCap(result, missedWeeks: missedWeeks)
+        assertRaceWeekStepsDown(result)
     }
 
     @Test func dayByDayHalfLongRunHoldsTheNextOne() {
@@ -637,6 +652,7 @@ import Testing
         }
         assertLongRunsStayWithinCompleted(result, missedLongs: [], halfLong: "2027-01-02")
         assertReplayWeeklyCap(result)
+        assertRaceWeekStepsDown(result)
     }
 
     @Test func dayByDayTwoMissedWeeksResumeLower() {
@@ -651,6 +667,7 @@ import Testing
         #expect(jan18 >= 8)
         assertLongRunsStayWithinCompleted(result, missedLongs: ["2027-01-02", "2027-01-09"])
         assertReplayWeeklyCap(result, missedWeeks: missedWeeks)
+        assertRaceWeekStepsDown(result)
     }
 
     @Test func dayByDayMissedCutbackWeekDoesNotCollapseTheBuild() {
@@ -660,6 +677,29 @@ import Testing
         #expect(longMinutes(result, "2027-02-06") >= 90)
         assertLongRunsStayWithinCompleted(result, missedLongs: ["2027-01-16"])
         assertReplayWeeklyCap(result, missedWeeks: missedWeeks)
+        assertRaceWeekStepsDown(result)
+    }
+
+    @Test func completedPlanDoesNotDriftFromTheOpeningPlan() {
+        let history = DemoRuns.halfPrep(today: today)
+        var opening = snap()
+        opening.saveRace(date: raceDay, goalSeconds: nil, runs: history, recovery: .init(), today: today)
+        let planned = opening.race!.runs
+        let result = replay()
+        for (date, rx) in planned where date >= today && date < raceDay {
+            let later = result.prescriptions[date]
+            #expect(later?.label == rx.label)
+            #expect(abs((later?.durationMin ?? 999) - rx.durationMin) <= 5)
+        }
+    }
+
+    @Test func missedFirstTaperWeekDoesNotRaiseRaceWeek() {
+        let full = replay()
+        let missed = replay(missedWeeks: ["2027-02-08"])
+        let fullRaceWeek = full.weeks.first { $0.0 == "2027-02-15" }?.1 ?? 0
+        let missedRaceWeek = missed.weeks.first { $0.0 == "2027-02-15" }?.1 ?? 999
+        #expect(missedRaceWeek <= fullRaceWeek + 0.15)
+        assertRaceWeekStepsDown(missed)
     }
 
     @Test func runningMoreNeverShrinksTheLaterPlan() {
