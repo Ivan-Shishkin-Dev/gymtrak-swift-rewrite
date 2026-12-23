@@ -21,6 +21,13 @@ struct RaceGoal: Codable, Hashable, Sendable {
     var suggestionBasis: String?
     var goalOutOfReach: Bool
     var fitnessNote: String?
+    /// Frozen at the start of the plan so a refresh does not restart the build.
+    var baseWeeklyMiles: Double?
+    var baseLongestMiles: Double?
+    var baseEasyPace: Double?
+    /// Extra minutes added to later quality runs after an easier-than-planned session.
+    var qualityBumpMin: Int?
+    var lastStepUpOn: String?
 
     func isActive(on today: String) -> Bool { today <= date }
 }
@@ -59,10 +66,16 @@ enum RacePlanner {
     static let longIncreaseCap = 1.0
     /// Long run never exceeds this, even for a fit runner.
     static let longMilesCap = 12.0
+    /// Long run never grows more than this past the longest run at the start.
+    static let longGainCap = 3.0
+    /// Share of the weekly budget the long run may take, so it can still grow.
+    static let longWeekShare = 0.55
     /// Last this many days before the race are the taper.
     static let taperDays = 10
     /// Easy running stays at or under this heart rate when we have no better zone.
     static let easyHRCap = 145.0
+    /// A missed-run note only covers this many days.
+    static let missedLookbackDays = 3
 
     // MARK: Fitness
 
@@ -97,17 +110,19 @@ enum RacePlanner {
     /// Ambitious but realistic half time, or nil when the data is too thin.
     static func suggestGoal(_ fitness: RunFitness) -> (seconds: Int, basis: String)? {
         guard fitness.enoughForGoal, let predicted = predictedHalfSeconds(fitness) else { return nil }
-        // About 3% faster than the current prediction: a stretch, not a fantasy.
         let ambitious = Int((Double(predicted) * 0.97).rounded())
         return (ambitious, fitness.basis)
     }
 
-    /// Plain warning when a goal is faster than current fitness supports.
+    /// Plain warning when a goal is faster than current fitness supports, or mileage is too low to build safely.
     static func reachability(goalSeconds: Int?, fitness: RunFitness, daysLeft: Int) -> String? {
         if !fitness.enoughForGoal {
             return "Need more runs with distance before a time goal."
         }
         guard let predicted = predictedHalfSeconds(fitness) else { return nil }
+        if fitness.weeklyMiles < 10 && daysLeft < 45 {
+            return "Mileage is low for a half in a month. Weekly miles stay capped."
+        }
         if fitness.longestMiles < 6 && daysLeft < 40 {
             if let goalSeconds, Double(goalSeconds) < Double(predicted) * 0.95 {
                 return "Goal looks out of reach. Longest run is \(fmtMiles(fitness.longestMiles))."
@@ -125,7 +140,6 @@ enum RacePlanner {
     static func predictedHalfSeconds(_ fitness: RunFitness) -> Int? {
         let pace: Double
         if let hard = fitness.hardPace {
-            // Riegel from a ~5K effort at hard pace.
             let fiveK = hard * 3.10686
             pace = (fiveK * pow(halfMiles / 3.10686, 1.06)) / halfMiles
         } else if let easy = fitness.easyPace {
@@ -144,89 +158,171 @@ enum RacePlanner {
                      template: ProgramWeek, days: [Day],
                      previous: RaceGoal?) -> RaceGoal {
         let fit = fitness(runs: runs, today: today, recovery: recovery)
+        let startedOn = previous?.startedOn ?? today
+        let baseWeekly = previous?.baseWeeklyMiles ?? max(fit.weeklyMiles, 3)
+        let baseLongest = previous?.baseLongestMiles ?? max(fit.longestMiles, 3)
+        let basePace = previous?.baseEasyPace ?? (fit.easyPace ?? 11)
         let suggestion = suggestGoal(fit)
         let daysLeft = dayCount(from: today, to: raceDate)
         let warning = reachability(goalSeconds: goalSeconds ?? suggestion?.seconds, fitness: fit, daysLeft: daysLeft)
-        var built = generate(today: today, raceDate: raceDate, goalSeconds: goalSeconds ?? suggestion?.seconds,
-                             fitness: fit, template: template, days: days)
+
+        var bump = previous?.qualityBumpMin ?? 0
+        var stepUpOn = previous?.lastStepUpOn
+        let easier = easierQuality(runs: runs, today: today, previous: previous)
+        if easier, !fit.recoveryPoor, !ranHot(runs: runs, today: today, previous: previous),
+           let last = runs.filter({ $0.date <= today }).max(by: { $0.start < $1.start }),
+           stepUpOn != last.date {
+            bump += 5
+            stepUpOn = last.date
+        }
+
+        var built = generate(startedOn: startedOn, today: today, raceDate: raceDate,
+                             goalSeconds: goalSeconds ?? suggestion?.seconds,
+                             fitness: fit, baseWeekly: baseWeekly, baseLongest: baseLongest, basePace: basePace,
+                             qualityBumpMin: bump, template: template, days: days)
         if let previous {
             for (date, rx) in previous.runs where date < today { built[date] = rx }
         }
-        let reason = adjustmentReason(today: today, previous: previous, runs: runs, fitness: fit, template: template)
+        let reason = adjustmentReason(today: today, previous: previous, runs: runs, fitness: fit, easier: easier && bump > (previous?.qualityBumpMin ?? 0))
         if fit.recoveryPoor || ranHot(runs: runs, today: today, previous: previous) {
             built = softenNextHard(built, today: today, raceDate: raceDate)
         }
-        return RaceGoal(date: raceDate, goalSeconds: goalSeconds, startedOn: previous?.startedOn ?? today,
-                        runs: built, lastReason: reason, lastAdjustedOn: reason == nil ? previous?.lastAdjustedOn : today,
+        return RaceGoal(date: raceDate, goalSeconds: goalSeconds, startedOn: startedOn,
+                        runs: built, lastReason: reason, lastAdjustedOn: reason == nil ? nil : today,
                         suggestedGoalSeconds: suggestion?.seconds, suggestionBasis: suggestion?.basis ?? fit.basis,
-                        goalOutOfReach: warning != nil, fitnessNote: warning ?? (fit.enoughForGoal ? nil : fit.basis))
+                        goalOutOfReach: warning != nil, fitnessNote: warning ?? (fit.enoughForGoal ? nil : fit.basis),
+                        baseWeeklyMiles: baseWeekly, baseLongestMiles: baseLongest, baseEasyPace: basePace,
+                        qualityBumpMin: bump == 0 ? nil : bump, lastStepUpOn: stepUpOn)
     }
 
-    static func generate(today: String, raceDate: String, goalSeconds: Int?,
-                         fitness: RunFitness, template: ProgramWeek, days: [Day]) -> [String: RunPrescription] {
-        let pace = fitness.easyPace ?? 11.0
+    static func generate(startedOn: String, today: String, raceDate: String, goalSeconds: Int?,
+                         fitness: RunFitness, baseWeekly: Double, baseLongest: Double, basePace: Double,
+                         qualityBumpMin: Int, template: ProgramWeek, days: [Day]) -> [String: RunPrescription] {
+        let pace = basePace
+        let hardPace = fitness.hardPace ?? max(6.5, pace - 1.4)
         let racePace = goalSeconds.map { Double($0) / 60 / halfMiles } ?? predictedHalfSeconds(fitness).map { Double($0) / 60 / halfMiles }
-        let baseMiles = max(fitness.weeklyMiles, 6)
         let runDows = plannedRunDays(template: template, days: days)
         let longDow = longDay(runDows, template: template, days: days)
         let qualityDow = qualityDay(runDows, long: longDow, template: template, days: days)
+        let startMonday = DateKey.mondayKey(DateKey.date(startedOn))
+        let longCap = min(longMilesCap, baseLongest + longGainCap)
 
         var out: [String: RunPrescription] = [:]
-        var date = today
-        var weekIndex = 0
-        var prevWeekMiles = baseMiles
-        var longMiles = max(fitness.longestMiles, 3)
-        var lastMonday = DateKey.mondayKey(DateKey.date(today))
+        var date = startedOn
+        var prevBudget = baseWeekly
+        var peakLong = baseLongest
 
         while date <= raceDate {
             let monday = DateKey.mondayKey(DateKey.date(date))
-            if monday != lastMonday {
-                weekIndex += 1
-                lastMonday = monday
-            }
-            let daysLeft = dayCount(from: date, to: raceDate)
-            let taper = daysLeft <= taperDays && date != raceDate
-            var weekMiles = baseMiles * pow(1.0 + min(0.08, weeklyIncreaseCap), Double(weekIndex))
-            weekMiles = min(weekMiles, prevWeekMiles * (1 + weeklyIncreaseCap))
-            if taper { weekMiles = min(weekMiles, prevWeekMiles * 0.65) }
-            if date == raceDate {
-                out[date] = raceDay(goalSeconds: goalSeconds, racePace: racePace, fitness: fitness)
-                break
+            let weekIndex = max(0, dayCount(from: startMonday, to: monday) / 7)
+            let weekEnd = DateKey.addDays(monday, 6)
+            let taperWeek = dayCount(from: monday, to: raceDate) <= taperDays + 6 && monday < raceDate
+                && DateKey.addDays(raceDate, -taperDays) <= weekEnd
+
+            var budget = baseWeekly * pow(1 + weeklyIncreaseCap, Double(weekIndex))
+            budget = min(budget, prevBudget * (1 + weeklyIncreaseCap))
+            if taperWeek { budget = min(budget, prevBudget * 0.70) }
+
+            // Plan the whole calendar week, then keep only today onward.
+            var weekSessions: [(String, RunLabel, Double, Bool)] = []
+            var cursor = monday
+            while cursor <= weekEnd && cursor <= raceDate {
+                if cursor == raceDate {
+                    cursor = DateKey.addDays(cursor, 1)
+                    continue
+                }
+                let dow = DateKey.dow(DateKey.date(cursor))
+                let daysLeft = dayCount(from: cursor, to: raceDate)
+                let taper = daysLeft <= taperDays
+                if runDows.contains(dow) {
+                    if dow == longDow {
+                        var target = min(baseLongest + Double(weekIndex) * longIncreaseCap, longCap)
+                        if weekIndex == 0 { target = baseLongest }
+                        if taper { target = min(target, max(2.5, peakLong * 0.60)) }
+                        target = min(target, budget * longWeekShare)
+                        peakLong = max(peakLong, taper ? peakLong : target)
+                        weekSessions.append((cursor, .long, target, taper))
+                    } else if dow == qualityDow && !taper && daysLeft > 4 {
+                        let label: RunLabel = weekIndex >= 2 ? .tempo : .intervals
+                        weekSessions.append((cursor, label, 0, false))
+                    } else {
+                        weekSessions.append((cursor, .easy, 0, taper))
+                    }
+                }
+                cursor = DateKey.addDays(cursor, 1)
             }
 
-            let dow = DateKey.dow(DateKey.date(date))
-            if runDows.contains(dow) {
-                let remainingRunDays = runDows.filter { d in
-                    let key = DateKey.addDays(monday, d.index)
-                    return key >= today && key <= raceDate && key >= date
-                }.count
-                let share = max(1, remainingRunDays)
-                if dow == longDow {
-                    let cap = min(longMilesCap, fitness.longestMiles + 3, max(longMiles, fitness.longestMiles))
-                    var target = min(longMiles + (weekIndex == 0 ? 0 : longIncreaseCap), cap)
-                    if taper { target = min(target, max(3, longMiles * 0.6)) }
-                    target = min(target, weekMiles * 0.45)
-                    longMiles = max(longMiles, target)
-                    out[date] = session(.long, miles: target, pace: pace, racePace: racePace,
-                                        timing: template.slot(dow)?.liftDayId == nil ? .standalone : .afterLift,
-                                        taper: taper, weekIndex: weekIndex)
-                } else if dow == qualityDow && !taper && daysLeft > 4 {
-                    let qMiles = min(5.0, max(3.0, weekMiles / Double(share)))
-                    let label: RunLabel = weekIndex >= 2 ? .tempo : .intervals
-                    out[date] = session(label, miles: qMiles, pace: fitness.hardPace ?? max(6.5, pace - 1.4),
-                                        racePace: racePace,
-                                        timing: template.slot(dow)?.liftDayId == nil ? .standalone : .afterLift,
-                                        taper: false, weekIndex: weekIndex)
-                } else {
-                    let easyMiles = min(5.0, max(2.0, (weekMiles - longMiles) / Double(max(1, share - 1))))
-                    let miles = taper ? min(easyMiles, 3.5) : easyMiles
-                    out[date] = session(daysLeft <= 3 ? .easy : .easy, miles: miles, pace: pace, racePace: racePace,
-                                        timing: template.slot(dow)?.liftDayId == nil ? .standalone : .afterLift,
-                                        taper: taper, weekIndex: weekIndex)
-                }
+            allocate(&weekSessions, budget: budget, qualityBumpMin: qualityBumpMin)
+            weekSessions = trimToBudget(weekSessions, budget: budget, easyPace: pace, hardPace: hardPace)
+
+            for (key, label, miles, taper) in weekSessions where key >= today {
+                let usePace = label.isEasy ? pace : hardPace
+                out[key] = session(label, miles: miles, pace: usePace, racePace: racePace,
+                                   timing: template.slot(DateKey.dow(DateKey.date(key)))?.liftDayId == nil ? .standalone : .afterLift,
+                                   taper: taper, weekIndex: weekIndex)
             }
-            if dow == .sun { prevWeekMiles = weekMiles }
-            date = DateKey.addDays(date, 1)
+            if raceDate >= monday && raceDate <= weekEnd && raceDate >= today {
+                out[raceDate] = raceDay(goalSeconds: goalSeconds, racePace: racePace, fitness: fitness)
+            }
+
+            let planned = weekSessions.reduce(0.0) { sum, s in
+                let p = s.1.isEasy ? pace : hardPace
+                return sum + Double(RunCoach.round5(s.2 * p)) / p
+            }
+            prevBudget = planned > 0 ? planned : budget
+            date = DateKey.addDays(weekEnd, 1)
+        }
+        return out
+    }
+
+    /// Fill easy and quality miles from what the long run leaves in the weekly budget.
+    private static func allocate(_ sessions: inout [(String, RunLabel, Double, Bool)], budget: Double, qualityBumpMin: Int) {
+        guard let longIndex = sessions.firstIndex(where: { $0.1 == .long }) else {
+            let each = sessions.isEmpty ? 0 : budget / Double(sessions.count)
+            for i in sessions.indices { sessions[i].2 = max(1.0, each) }
+            return
+        }
+        var remaining = max(0, budget - sessions[longIndex].2)
+        let others = sessions.indices.filter { $0 != longIndex }
+        guard !others.isEmpty else { return }
+        let quality = others.filter { !sessions[$0].1.isEasy }
+        let easy = others.filter { sessions[$0].1.isEasy }
+        if let q = quality.first {
+            let qMiles = min(5.0, max(1.5, remaining * 0.45)) + Double(qualityBumpMin) / 10.0
+            sessions[q].2 = min(qMiles, remaining * 0.55)
+            remaining -= sessions[q].2
+        }
+        if !easy.isEmpty {
+            let each = max(1.0, remaining / Double(easy.count))
+            for i in easy { sessions[i].2 = min(5.0, each) }
+        } else if quality.count > 1 {
+            let each = remaining / Double(quality.count - 1)
+            for i in quality.dropFirst() { sessions[i].2 = max(1.0, each) }
+        }
+    }
+
+    /// After 5-minute rounding, shrink easy then quality until the week fits the budget.
+    private static func trimToBudget(_ sessions: [(String, RunLabel, Double, Bool)], budget: Double,
+                                     easyPace: Double, hardPace: Double) -> [(String, RunLabel, Double, Bool)] {
+        var out = sessions
+        func total() -> Double {
+            out.reduce(0) { sum, s in
+                let pace = s.1.isEasy ? easyPace : hardPace
+                return sum + Double(RunCoach.round5(s.2 * pace)) / pace
+            }
+        }
+        var guardCount = 0
+        while total() > budget + 0.05 && guardCount < 40 {
+            guardCount += 1
+            if let i = out.indices.reversed().first(where: { out[$0].1 == .easy && out[$0].2 > 1.0 }) {
+                out[i].2 = max(1.0, out[i].2 - 0.4)
+            } else if let i = out.indices.reversed().first(where: { !out[$0].1.isEasy && out[$0].1 != .long && out[$0].2 > 1.2 }) {
+                out[i].2 = max(1.2, out[i].2 - 0.4)
+            } else if let i = out.indices.first(where: { out[$0].1 == .long && out[$0].2 > 2.0 }) {
+                out[i].2 = max(2.0, out[i].2 - 0.3)
+            } else {
+                break
+            }
         }
         return out
     }
@@ -298,32 +394,46 @@ enum RacePlanner {
         return false
     }
 
+    static func easierQuality(runs: [RunActivity], today: String, previous: RaceGoal?) -> Bool {
+        guard let last = runs.filter({ $0.date <= today && $0.minutes >= 8 }).max(by: { $0.start < $1.start }),
+              let planned = previous?.runs[last.date], !planned.label.isEasy else { return false }
+        if let hr = last.avgHR, hr < Double(planned.hrZoneMin) - 5 { return true }
+        if last.miles > 0.4 {
+            let pace = last.minutes / last.miles
+            // Faster than about 9:00 /mi on a quality day counts as easier than a steady session.
+            if pace < 9.0 && (last.avgHR ?? 150) < Double(planned.hrZoneMax) { return true }
+        }
+        return false
+    }
+
+    /// A miss only counts if it was planned in the last few days and still has no run.
     static func missedRun(today: String, previous: RaceGoal?, runs: [RunActivity]) -> String? {
         guard let previous else { return nil }
         let done = Set(runs.map(\.date))
-        return previous.runs.keys.filter { $0 < today && $0 >= previous.startedOn && !done.contains($0) }.sorted().last
+        let earliest = DateKey.addDays(today, -missedLookbackDays)
+        return previous.runs.keys
+            .filter { $0 < today && $0 >= previous.startedOn && $0 >= earliest && !done.contains($0) }
+            .sorted().last
     }
 
     // MARK: Internals
 
     private static func adjustmentReason(today: String, previous: RaceGoal?, runs: [RunActivity],
-                                         fitness: RunFitness, template: ProgramWeek) -> String? {
+                                         fitness: RunFitness, easier: Bool) -> String? {
         guard previous != nil else { return nil }
-        if let missed = missedRun(today: today, previous: previous, runs: runs) {
-            return "Missed \(DateKey.label(missed, "EEE")). Later days stay as planned."
-        }
         if ranHot(runs: runs, today: today, previous: previous) {
             return "Last run ran hot. Next hard day stays easy."
         }
         if fitness.recoveryPoor {
             return "Recovery looks low. Hard work waits."
         }
-        if let last = runs.filter({ $0.date <= today }).max(by: { $0.start < $1.start }),
-           let planned = previous?.runs[last.date], !planned.label.isEasy,
-           let hr = last.avgHR, hr < Double(planned.hrZoneMin) - 5 {
-            return "Quality run was easy. Plan holds."
+        if easier {
+            return "Quality run felt easy. Next one steps up a little."
         }
-        return previous?.lastReason
+        if let missed = missedRun(today: today, previous: previous, runs: runs) {
+            return "Missed \(DateKey.label(missed, "EEE")). Later days stay as planned."
+        }
+        return nil
     }
 
     private static func softenNextHard(_ runs: [String: RunPrescription], today: String, raceDate: String) -> [String: RunPrescription] {
@@ -346,7 +456,7 @@ enum RacePlanner {
 
     private static func session(_ label: RunLabel, miles: Double, pace: Double, racePace: Double?,
                                 timing: RunTiming, taper: Bool, weekIndex: Int) -> RunPrescription {
-        let minutes = RunCoach.round5(miles * pace)
+        let minutes = RunCoach.round5(max(1.0, miles) * pace)
         var notes: String
         switch label {
         case .long:
@@ -369,9 +479,8 @@ enum RacePlanner {
     private static func raceDay(goalSeconds: Int?, racePace: Double?, fitness: RunFitness) -> RunPrescription {
         let pace = racePace ?? ((fitness.easyPace ?? 11) - 1.0)
         let minutes = RunCoach.round5(pace * halfMiles)
-        var rx = makeRun(.timeTrial, minutes: minutes, timing: .standalone,
-                         notes: goalSeconds.map { "Half marathon. Goal \(fmtRaceTime($0)). Even splits." } ?? "Half marathon. Even splits.")
-        return rx
+        return makeRun(.timeTrial, minutes: minutes, timing: .standalone,
+                       notes: goalSeconds.map { "Half marathon. Goal \(fmtRaceTime($0)). Even splits." } ?? "Half marathon. Even splits.")
     }
 
     private static func easyPace(from runs: [RunActivity]) -> Double? {
@@ -395,6 +504,16 @@ enum RacePlanner {
     static func dayCount(from: String, to: String) -> Int {
         DateKey.calendar.dateComponents([.day], from: DateKey.date(from), to: DateKey.date(to)).day ?? 0
     }
+
+    /// Training miles in a Monday–Sunday week, excluding race day.
+    static func weekMiles(_ plan: [String: RunPrescription], monday: String, raceDate: String,
+                          easyPace: Double, hardPace: Double) -> Double {
+        let sunday = DateKey.addDays(monday, 6)
+        return plan.filter { $0.key >= monday && $0.key <= sunday && $0.key != raceDate }.reduce(0) { sum, item in
+            let pace = item.value.label.isEasy ? easyPace : hardPace
+            return sum + Double(item.value.durationMin) / pace
+        }
+    }
 }
 
 func fmtRaceTime(_ seconds: Int) -> String {
@@ -408,7 +527,6 @@ func fmtMiles(_ miles: Double) -> String { String(format: "%.1f mi", miles) }
 enum DemoRuns {
     static func halfPrep(today: String = DateKey.key(Date())) -> [RunActivity] {
         var out: [RunActivity] = []
-        // Four weeks of Mon easy, Wed steady, Sat long. About 15 mi/week, long ~6 mi.
         for week in 1...4 {
             let monday = DateKey.addDays(DateKey.mondayKey(DateKey.date(today)), -7 * week)
             let specs: [(Int, Double, Double, Double)] = [
@@ -428,13 +546,11 @@ enum DemoRuns {
 }
 
 extension Snapshot {
-    /// Race overlay is on from the start date through race day.
     func raceActive(on date: String, today: String = DateKey.key(Date())) -> Bool {
         guard let race, race.isActive(on: today) else { return false }
         return date >= race.startedOn && date <= race.date
     }
 
-    /// Planned run for a date: race plan while it is active, otherwise the weekly schedule.
     func plannedRun(on date: String, today: String = DateKey.key(Date())) -> RunPrescription? {
         if raceActive(on: date, today: today) { return race?.runs[date] }
         let d = DateKey.date(date)
@@ -444,6 +560,7 @@ extension Snapshot {
     mutating func saveRace(date: String, goalSeconds: Int?, runs: [RunActivity], recovery: RecoverySignals,
                            today: String = DateKey.key(Date())) {
         guard let template = scheduleTemplate else { return }
+        // Editing the date keeps the original start and baseline so the build does not restart.
         race = RacePlanner.plan(today: today, raceDate: date, goalSeconds: goalSeconds, runs: runs,
                                 recovery: recovery, template: template, days: self.days, previous: race)
     }

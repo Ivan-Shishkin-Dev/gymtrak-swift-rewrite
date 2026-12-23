@@ -54,7 +54,7 @@ struct RootView: View {
                 withAnimation(.easeInOut(duration: 0.3)) { loading = false }
             }
             await refreshed
-            store.mutate { $0.refreshRace(runs: connections.runs, recovery: connections.recovery) }
+            refreshRacePlan()
             refreshOutputs()
         }
     }
@@ -108,18 +108,29 @@ struct RootView: View {
         }
         .onChange(of: store.db.maxUpdatedAt) { refreshOutputs() }
         .onChange(of: connections.runs.count) {
-            store.mutate { $0.refreshRace(runs: connections.runs, recovery: connections.recovery) }
+            refreshRacePlan()
             refreshOutputs()
         }
         .onChange(of: rest.endsAt) {
             syncLiveRest()
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active { Task { await connections.refresh() } }
+            if phase == .active {
+                Task {
+                    await connections.refresh()
+                    refreshRacePlan()
+                    refreshOutputs()
+                }
+            }
             // Changes are written a moment after each tap; leaving the app writes whatever is waiting.
             if phase != .active { store.flush() }
             if phase == .background { refreshOutputs() }
         }
+    }
+
+    /// Rebuild remaining race runs from the latest Health data, including recovery-only changes.
+    private func refreshRacePlan() {
+        store.mutate { $0.refreshRace(runs: connections.runs, recovery: connections.recovery) }
     }
 
     /// One bar above the tab bar while a workout is open: progress, rest, Resume.

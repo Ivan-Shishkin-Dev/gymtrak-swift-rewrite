@@ -80,26 +80,31 @@ import Testing
         #expect(race.suggestionBasis?.contains("runs") == true)
     }
 
+    func saved(_ runs: [RunActivity]) -> Snapshot {
+        var s = snap()
+        s.saveRace(date: raceDay, goalSeconds: nil, runs: runs, recovery: .init(), today: today)
+        return s
+    }
+
+    func miles(_ rx: RunPrescription, easy: Double, hard: Double) -> Double {
+        Double(rx.durationMin) / (rx.label.isEasy ? easy : hard)
+    }
+
     @Test func lowFitnessKeepsVolumeCloseToCurrent() {
+        let s = saved(lowRuns())
         let fit = RacePlanner.fitness(runs: lowRuns(), today: today)
-        let plan = RacePlanner.generate(today: today, raceDate: raceDay, goalSeconds: nil,
-                                        fitness: fit, template: week(), days: days())
-        let firstWeek = plan.filter { $0.key >= today && $0.key <= "2026-12-27" }
-        let minutes = firstWeek.values.map(\.durationMin).reduce(0, +)
         #expect(fit.weeklyMiles < 12)
-        #expect(minutes < 180)
-        let longs = plan.filter { $0.value.label == .long }.map { Double($0.value.durationMin) }
+        #expect(s.race?.fitnessNote?.contains("low") == true || s.race?.fitnessNote?.contains("short") == true)
+        let longs = s.race!.runs.filter { $0.value.label == .long }.map { Double($0.value.durationMin) }
         #expect(longs.allSatisfy { $0 <= 90 })
     }
 
     @Test func highFitnessStillCapsLongRuns() {
         let fit = RacePlanner.fitness(runs: highRuns(), today: today)
         #expect(fit.weeklyMiles > 18)
-        let plan = RacePlanner.generate(today: today, raceDate: raceDay, goalSeconds: nil,
-                                        fitness: fit, template: week(), days: days())
-        let longMiles = plan.filter { $0.value.label == .long }.map { rx in
-            Double(rx.value.durationMin) / (fit.easyPace ?? 11)
-        }
+        let s = saved(highRuns())
+        let easy = s.race?.baseEasyPace ?? fit.easyPace ?? 11
+        let longMiles = s.race!.runs.filter { $0.value.label == .long }.map { Double($0.value.durationMin) / easy }
         #expect(longMiles.allSatisfy { $0 <= RacePlanner.longMilesCap + 0.6 })
     }
 
@@ -121,7 +126,7 @@ import Testing
         let before = s.race!.runs.filter { $0.key > "2026-12-28" }.values.map(\.durationMin).reduce(0, +)
         // Wednesday was done; Saturday Dec 26 was planned and skipped. Replan on Sunday.
         var done = fitRuns()
-        done.append(run("2026-12-23", miles: 4, minutes: 38, hr: 150))
+        done.append(run("2026-12-23", miles: 4, minutes: 38, hr: 132))
         s.refreshRace(runs: done, recovery: .init(), today: "2026-12-27")
         #expect(s.race?.lastReason?.contains("Missed") == true)
         let after = s.race!.runs.filter { $0.key > "2026-12-28" }.values.map(\.durationMin).reduce(0, +)
@@ -149,9 +154,17 @@ import Testing
         #expect(!taper.isEmpty)
         #expect(taper.values.allSatisfy { $0.label.isEasy || $0.label == .long })
         #expect(s.race!.runs[raceDay]?.label == .timeTrial)
-        let peak = s.race!.runs.filter { $0.key >= "2026-12-28" && $0.key <= "2027-01-03" }.values.map(\.durationMin).reduce(0, +)
-        let taperMin = taper.values.map(\.durationMin).reduce(0, +)
-        #expect(taperMin < peak || peak == 0)
+        let buildWeeks = ["2026-12-28", "2027-01-04"].map { monday in
+            s.race!.runs.filter { $0.key >= monday && $0.key <= DateKey.addDays(monday, 6) && $0.key < raceDay }
+                .values.map(\.durationMin).reduce(0, +)
+        }
+        let peak = buildWeeks.max() ?? 0
+        let taperWeek = s.race!.runs.filter { $0.key >= "2027-01-11" && $0.key <= "2027-01-17" }
+            .values.map(\.durationMin).reduce(0, +)
+        let peakLong = s.race!.runs.filter { $0.value.label == .long && $0.key < taperStart }.values.map(\.durationMin).max() ?? 0
+        let taperLong = s.race!.runs.filter { $0.value.label == .long && $0.key >= taperStart }.values.map(\.durationMin).max() ?? 0
+        #expect(taperWeek < peak || peak == 0)
+        #expect(taperLong < peakLong || peakLong == 0)
     }
 
     @Test func changingRaceDateRebuildsThePlan() {
@@ -186,17 +199,119 @@ import Testing
     }
 
     @Test func weeklyMilesDoNotJumpMoreThanTheCap() {
-        let fit = RacePlanner.fitness(runs: fitRuns(), today: today)
-        let plan = RacePlanner.generate(today: today, raceDate: raceDay, goalSeconds: nil,
-                                        fitness: fit, template: week(), days: days())
-        func miles(_ start: String) -> Double {
-            let end = DateKey.addDays(start, 6)
-            return plan.filter { $0.key >= start && $0.key <= end }.values
-                .map { Double($0.durationMin) / (fit.easyPace ?? 11) }.reduce(0, +)
+        assertWeeklyCap(fitRuns())
+    }
+
+    func assertWeeklyCap(_ runs: [RunActivity]) {
+        let s = saved(runs)
+        let race = s.race!
+        let easy = race.baseEasyPace ?? 11
+        let hard = RacePlanner.fitness(runs: runs, today: today).hardPace ?? max(6.5, easy - 1.4)
+        var monday = "2026-12-28"
+        var previous = RacePlanner.weekMiles(race.runs, monday: "2026-12-21", raceDate: raceDay, easyPace: easy, hardPace: hard)
+        // First planned week may be partial; compare full weeks after that.
+        previous = max(previous, race.baseWeeklyMiles ?? previous)
+        while monday < raceDay {
+            let total = RacePlanner.weekMiles(race.runs, monday: monday, raceDate: raceDay, easyPace: easy, hardPace: hard)
+            if DateKey.addDays(monday, 6) < DateKey.addDays(raceDay, -RacePlanner.taperDays) {
+                #expect(total <= previous * (1 + RacePlanner.weeklyIncreaseCap) + 0.15)
+            }
+            if total > 0 { previous = total }
+            monday = DateKey.addDays(monday, 7)
         }
-        let w1 = miles("2026-12-28")
-        let w2 = miles("2027-01-04")
-        if w1 > 0 { #expect(w2 <= w1 * (1 + RacePlanner.weeklyIncreaseCap) + 1.5) }
+    }
+
+    @Test func longRunsGrowForTheDemoRunnerAndAFitterRunner() {
+        for runs in [fitRuns(), highRuns()] {
+            let s = saved(runs)
+            let easy = s.race?.baseEasyPace ?? 11
+            let longs = s.race!.runs.filter { $0.key < DateKey.addDays(raceDay, -RacePlanner.taperDays) && $0.value.label == .long }
+                .sorted { $0.key < $1.key }
+                .map { Double($0.value.durationMin) / easy }
+            #expect(longs.count >= 2)
+            #expect(longs.last! > longs.first! + 0.4)
+            #expect(longs.allSatisfy { $0 <= (s.race?.baseLongestMiles ?? 6) + RacePlanner.longGainCap + 0.6 })
+        }
+    }
+
+    @Test func dayByDayRefreshKeepsLongRunGrowth() {
+        var s = saved(fitRuns())
+        var runs = fitRuns()
+        var day = today
+        while day <= raceDay {
+            if let planned = s.race?.runs[day] {
+                let pace = planned.label.isEasy ? (s.race?.baseEasyPace ?? 10) : 8.5
+                runs.append(run(day, miles: Double(planned.durationMin) / pace, minutes: Double(planned.durationMin), hr: planned.label.isEasy ? 132 : 160))
+            }
+            day = DateKey.addDays(day, 1)
+            if day <= raceDay { s.refreshRace(runs: runs, recovery: .init(), today: day) }
+        }
+        let easy = s.race?.baseEasyPace ?? 11
+        let buildLongs = ["2026-12-26", "2027-01-02", "2027-01-09"].compactMap { key -> Double? in
+            guard let rx = s.race?.runs[key], rx.label == .long else { return nil }
+            return Double(rx.durationMin) / easy
+        }
+        #expect(buildLongs.count == 3)
+        #expect(buildLongs[1] > buildLongs[0] + 0.3)
+        #expect(buildLongs[2] > buildLongs[1] + 0.3)
+    }
+
+    @Test func weeklyTotalsStayCappedForLowMediumAndHighMileage() {
+        assertWeeklyCap(lowRuns())
+        assertWeeklyCap(fitRuns())
+        assertWeeklyCap(highRuns())
+    }
+
+    @Test func repeatRefreshChangesNothing() {
+        var s = saved(fitRuns())
+        let before = s.race
+        s.refreshRace(runs: fitRuns(), recovery: .init(), today: today)
+        s.refreshRace(runs: fitRuns(), recovery: .init(), today: today)
+        #expect(s.race?.runs == before?.runs)
+        #expect(s.race?.baseWeeklyMiles == before?.baseWeeklyMiles)
+        #expect(s.race?.baseLongestMiles == before?.baseLongestMiles)
+    }
+
+    @Test func easierQualityRunStepsUpTheNextOne() {
+        var s = saved(fitRuns())
+        // Complete the opening days as planned, then log an easy quality session.
+        var runs = fitRuns()
+        runs.append(run("2026-12-23", miles: 4, minutes: 40, hr: 132))
+        runs.append(run("2026-12-26", miles: 6, minutes: 60, hr: 134))
+        s.refreshRace(runs: runs, recovery: .init(), today: "2026-12-27")
+        let qualityDay = s.race!.runs.keys.sorted().first { $0 >= "2026-12-27" && s.race!.runs[$0]?.label.isEasy == false && $0 < raceDay }
+        #expect(qualityDay != nil)
+        let before = s.race!.runs[qualityDay!]!.durationMin
+        runs.append(run(qualityDay!, miles: 5, minutes: 38, hr: 130))
+        let nextDay = DateKey.addDays(qualityDay!, 1)
+        s.refreshRace(runs: runs, recovery: .init(), today: nextDay)
+        #expect(s.race?.lastReason?.contains("steps up") == true)
+        let later = s.race!.runs.keys.sorted().first { $0 >= nextDay && s.race!.runs[$0]?.label.isEasy == false && $0 < raceDay }
+        if let later { #expect(s.race!.runs[later]!.durationMin >= before) }
+        #expect((s.race?.qualityBumpMin ?? 0) >= 5)
+    }
+
+    @Test func missedRunMessageClears() {
+        var s = saved(fitRuns())
+        var runs = fitRuns()
+        runs.append(run("2026-12-23", miles: 4, minutes: 40, hr: 132))
+        s.refreshRace(runs: runs, recovery: .init(), today: "2026-12-27")
+        #expect(s.race?.lastReason?.contains("Missed") == true)
+        // Saturday stays missed, but by the next weekend the note should not stick.
+        runs.append(run("2026-12-28", miles: 4, minutes: 40, hr: 132))
+        runs.append(run("2026-12-30", miles: 4, minutes: 40, hr: 132))
+        runs.append(run("2027-01-02", miles: 6, minutes: 60, hr: 134))
+        s.refreshRace(runs: runs, recovery: .init(), today: "2027-01-03")
+        #expect(s.race?.lastReason?.contains("Missed") != true)
+    }
+
+    @Test func oldRaceWithoutBaselineStillLoads() throws {
+        let json = """
+        {"days":[],"exercises":[],"sessions":[],"sets":[],"schema":2,"race":{"date":"2027-01-23","startedOn":"2026-12-23","runs":{},"goalOutOfReach":false}}
+        """
+        let snap = try JSONDecoder().decode(Snapshot.self, from: Data(json.utf8))
+        #expect(snap.race?.date == "2027-01-23")
+        #expect(snap.race?.baseWeeklyMiles == nil)
     }
 
     @Test func poorRecoveryIsDetectedFromShortSleep() {
