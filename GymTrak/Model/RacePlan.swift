@@ -229,7 +229,6 @@ enum RacePlanner {
         let daysLeft = dayCount(from: startedOn, to: raceDate)
         let longCap = min(longMilesCap, baseLongest + longGainCap(daysLeft: daysLeft))
         let recentLongest = completedLongest(runs: runs, today: today, fallback: baseLongest)
-        let recentWeekly = completedWeeklyMiles(runs: runs, today: today)
 
         var out: [String: RunPrescription] = [:]
         var date = startedOn
@@ -259,15 +258,16 @@ enum RacePlanner {
                 budget = min(baseWeekly * pow(1 + weeklyIncreaseCap, Double(weekIndex)), prevBudget * (1 + weeklyIncreaseCap))
             }
 
-            // A finished week that came in well short grows from what was actually run.
+            // A finished week with almost no running grows from what was actually done.
+            // Missing only the long run does not count as a missed week.
             let prevEnd = DateKey.addDays(monday, -1)
             if prevEnd < today, prevEnd >= startedOn {
-                let done = miles(runs: runs, from: mondayOf(prevEnd), to: prevEnd)
-                if done < prevBudget * 0.6 {
+                let from = mondayOf(prevEnd)
+                let done = miles(runs: runs, from: from, to: prevEnd)
+                let sessions = Set(runs.filter { $0.date >= from && $0.date <= prevEnd && $0.miles > 0.4 }.map(\.date)).count
+                if sessions <= 1, done < prevBudget * 0.6 {
                     budget = min(budget, max(done, 3) * (1 + weeklyIncreaseCap))
                 }
-            } else if recentWeekly > 0, recentWeekly < baseWeekly * 0.6, monday <= DateKey.addDays(today, 7) {
-                budget = min(budget, max(recentWeekly, 3) * (1 + weeklyIncreaseCap))
             }
 
             var weekSessions: [(String, RunLabel, Double, Bool)] = []
@@ -352,10 +352,6 @@ enum RacePlanner {
     static func completedLongest(runs: [RunActivity], today: String, fallback: Double) -> Double {
         let recent = runs.filter { $0.date <= today && $0.date >= DateKey.addDays(today, -14) && $0.miles > 0.4 }
         return recent.map(\.miles).max() ?? fallback
-    }
-
-    static func completedWeeklyMiles(runs: [RunActivity], today: String) -> Double {
-        miles(runs: runs, from: DateKey.addDays(today, -7), to: DateKey.addDays(today, -1))
     }
 
     /// A planned run counts if it was done that day or one day early or late.
