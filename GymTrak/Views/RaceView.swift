@@ -1,11 +1,11 @@
 import SwiftUI
 
-/// Set, edit or remove a half marathon. Date defaults to Sat Jan 23, 2027.
+/// Set, edit or remove a half marathon. Date defaults to the Saturday nearest two months out.
 struct RaceSetupView: View {
     @Environment(Store.self) private var store
     @Environment(Connections.self) private var connections
     @Environment(\.dismiss) private var dismiss
-    @State private var date = DateKey.date(RacePlanner.defaultDate)
+    @State private var date = DateKey.date(RacePlanner.defaultDate())
     @State private var goalText = ""
     @State private var loaded = false
     @State private var confirmRemove = false
@@ -25,8 +25,8 @@ struct RaceSetupView: View {
                 Text(DateKey.label(DateKey.key(date), "EEEE, MMMM d, yyyy"))
                     .font(.subheadline).foregroundStyle(Page.secondary)
             } header: { Text("Half marathon") } footer: {
-                if DateKey.key(date) == RacePlanner.defaultDate {
-                    Footnote("Saturday, January 23, 2027. Change it if the race is another day.")
+                if DateKey.key(date) == RacePlanner.defaultDate() {
+                    Footnote("\(DateKey.label(RacePlanner.defaultDate(), "EEEE, MMMM d, yyyy")). Change it if the race is another day.")
                 }
             }
             Section {
