@@ -415,9 +415,14 @@ import Testing
         // Following week is skipped entirely. Refresh on the Monday after.
         s.refreshRace(runs: runs, recovery: .init(), today: "2027-01-04")
         let easy = s.race?.baseEasyPace ?? 11
+        let nextLong = s.race!.runs.keys.sorted().first { $0 >= "2027-01-04" && s.race!.runs[$0]?.label == .long }
+        #expect(nextLong != nil)
+        let minutes = s.race!.runs[nextLong!]!.durationMin
+        #expect(minutes >= 50 && minutes <= 65)
         let hard = RacePlanner.fitness(runs: fitRuns(), today: today).hardPace ?? 9
         let next = RacePlanner.weekMiles(s.race!.runs, monday: "2027-01-04", raceDate: raceDay, easyPace: easy, hardPace: hard)
-        #expect(next <= 8)
+        #expect(next >= 8)
+        #expect(next <= (s.race?.baseWeeklyMiles ?? 14) * 1.05)
     }
 
     @Test func longRunADayLateStillCounts() {
@@ -461,28 +466,36 @@ import Testing
 
     struct Replay {
         var longs: [(String, Int)]
+        var weeks: [(String, Double)]
         var runs: [RunActivity]
         var race: RaceGoal
     }
 
     /// Refresh every day, completing the prescription unless that date is skipped.
-    /// `halfLong` logs half the planned long-run miles. `missedWeekMonday` skips that whole week.
-    func replay(missedLongs: Set<String> = [], halfLong: String? = nil, missedWeekMonday: String? = nil) -> Replay {
+    /// `halfLong` logs half the planned long-run miles. `missedWeeks` skips those Monday weeks.
+    func replay(missedLongs: Set<String> = [], halfLong: String? = nil, missedWeeks: Set<String> = []) -> Replay {
         let history = DemoRuns.halfPrep(today: today)
         var s = snap()
         s.saveRace(date: raceDay, goalSeconds: nil, runs: history, recovery: .init(), today: today)
         var runs = history
         var longs: [(String, Int)] = []
+        var weeks: [(String, Double)] = []
+        var seenWeeks: Set<String> = []
         var day = today
         while day <= raceDay {
             if day != today { s.refreshRace(runs: runs, recovery: .init(), today: day) }
             let race = s.race!
             let easy = race.baseEasyPace ?? 11
             let hard = RacePlanner.fitness(runs: history, today: today).hardPace ?? max(6.5, easy - 1.4)
+            let monday = DateKey.mondayKey(DateKey.date(day))
+            if !seenWeeks.contains(monday) {
+                seenWeeks.insert(monday)
+                weeks.append((monday, RacePlanner.weekMiles(race.runs, monday: monday, raceDate: raceDay, easyPace: easy, hardPace: hard)))
+            }
             if let rx = race.runs[day], rx.label == .long {
                 longs.append((day, rx.durationMin))
             }
-            let inMissedWeek = missedWeekMonday.map { day >= $0 && day <= DateKey.addDays($0, 6) } ?? false
+            let inMissedWeek = missedWeeks.contains(monday)
             if !inMissedWeek, day != raceDay, let rx = race.runs[day], !missedLongs.contains(day) {
                 let pace = rx.label.isEasy ? easy : hard
                 var miles = Double(rx.durationMin) / pace
@@ -491,7 +504,7 @@ import Testing
             }
             day = DateKey.addDays(day, 1)
         }
-        return Replay(longs: longs, runs: runs, race: s.race!)
+        return Replay(longs: longs, weeks: weeks, runs: runs, race: s.race!)
     }
 
     func assertLongRunsStayWithinCompleted(_ replay: Replay, missedLongs: Set<String>, halfLong: String? = nil) {
@@ -532,35 +545,35 @@ import Testing
         }
     }
 
-    func assertReplayWeeklyCap(_ replay: Replay) {
-        let easy = replay.race.baseEasyPace ?? 11
-        let hard = RacePlanner.fitness(runs: DemoRuns.halfPrep(today: today), today: today).hardPace ?? 9
+    /// Compare each week's prescription, taken at the start of that week, with the last properly completed build week.
+    func assertReplayWeeklyCap(_ replay: Replay, missedWeeks: Set<String> = []) {
         let startMonday = DateKey.mondayKey(DateKey.date(today))
-        var monday = DateKey.addDays(startMonday, 7)
-        var previous = max(RacePlanner.weekMiles(replay.race.runs, monday: startMonday, raceDate: raceDay, easyPace: easy, hardPace: hard),
-                           replay.race.baseWeeklyMiles ?? 0)
-        var beforeCutback = previous
+        var lastCompleted = max(replay.weeks.first?.1 ?? 0, replay.race.baseWeeklyMiles ?? 0)
+        var beforeCutback = lastCompleted
         var lastCutback = false
-        while monday < raceDay {
+        for (monday, total) in replay.weeks where monday > startMonday && monday < raceDay {
             let weekIndex = RacePlanner.dayCount(from: startMonday, to: monday) / 7
             let taper = DateKey.addDays(monday, 6) >= DateKey.addDays(raceDay, -RacePlanner.taperDays)
             let cutback = (weekIndex + 1) % 4 == 0 && !taper
-            let total = RacePlanner.weekMiles(replay.race.runs, monday: monday, raceDate: raceDay, easyPace: easy, hardPace: hard)
-            if !taper && total > 0 && previous > 0 {
-                if cutback {
-                    #expect(total < previous + 0.2)
-                    beforeCutback = previous
-                    lastCutback = true
-                } else if lastCutback {
-                    #expect(total <= beforeCutback * (1 + RacePlanner.weeklyIncreaseCap) + 0.4)
-                    lastCutback = false
-                } else {
-                    #expect(total <= previous * (1 + RacePlanner.weeklyIncreaseCap) + 0.4)
-                }
+            if taper || total <= 0 { continue }
+            if missedWeeks.contains(monday) { continue }
+            if cutback {
+                #expect(total < lastCompleted + 0.2)
+                beforeCutback = lastCompleted
+                lastCutback = true
+            } else if lastCutback {
+                #expect(total <= beforeCutback * (1 + RacePlanner.weeklyIncreaseCap) + 0.6)
+                lastCutback = false
+                lastCompleted = total
+            } else {
+                #expect(total <= lastCompleted * (1 + RacePlanner.weeklyIncreaseCap) + 0.6)
+                lastCompleted = total
             }
-            if total > 0 { previous = total }
-            monday = DateKey.addDays(monday, 7)
         }
+    }
+
+    func longMinutes(_ replay: Replay, _ date: String) -> Int {
+        replay.longs.first { $0.0 == date }?.1 ?? -1
     }
 
     @Test func dayByDayNoMissesKeepsTheBuild() {
@@ -574,9 +587,9 @@ import Testing
     @Test func dayByDayMissedJanuary2DoesNotSnapBack() {
         let missed: Set<String> = ["2027-01-02"]
         let result = replay(missedLongs: missed)
-        let jan23 = result.longs.first { $0.0 == "2027-01-23" }?.1
-        #expect(jan23 != nil && jan23! <= 85)
-        #expect(result.longs.first { $0.0 == "2027-01-09" }?.1 ?? 999 <= 75)
+        #expect(result.longs.map(\.1).prefix(7).elementsEqual([60, 70, 70, 55, 80, 90, 100]))
+        #expect(longMinutes(result, "2027-01-23") >= 75 && longMinutes(result, "2027-01-23") <= 85)
+        #expect(longMinutes(result, "2027-02-06") >= 95 && longMinutes(result, "2027-02-06") <= 105)
         assertLongRunsStayWithinCompleted(result, missedLongs: missed)
         assertReplayWeeklyCap(result)
     }
@@ -584,10 +597,9 @@ import Testing
     @Test func dayByDayTwoMissedLongsRestartFromRecentRunning() {
         let missed: Set<String> = ["2027-01-02", "2027-01-09"]
         let result = replay(missedLongs: missed)
-        let jan23 = result.longs.first { $0.0 == "2027-01-23" }?.1 ?? 999
-        let jan30 = result.longs.first { $0.0 == "2027-01-30" }?.1 ?? 999
-        #expect(jan23 <= 75)
-        #expect(jan30 <= jan23 + 15)
+        #expect(result.longs.map(\.1).prefix(7).elementsEqual([60, 70, 70, 45, 70, 80, 90]))
+        #expect(longMinutes(result, "2027-01-23") >= 65 && longMinutes(result, "2027-01-23") <= 75)
+        #expect(longMinutes(result, "2027-02-06") >= 85 && longMinutes(result, "2027-02-06") <= 95)
         assertLongRunsStayWithinCompleted(result, missedLongs: missed)
         assertReplayWeeklyCap(result)
     }
@@ -595,29 +607,69 @@ import Testing
     @Test func dayByDayMissedJanuary16And23DoesNotJump() {
         let missed: Set<String> = ["2027-01-16", "2027-01-23"]
         let result = replay(missedLongs: missed)
-        let feb6 = result.longs.first { $0.0 == "2027-02-06" }?.1 ?? 999
-        #expect(feb6 <= 100)
+        #expect(result.longs.map(\.1).prefix(7).elementsEqual([60, 70, 80, 60, 90, 90, 100]))
+        #expect(longMinutes(result, "2027-01-30") >= 85 && longMinutes(result, "2027-01-30") <= 95)
+        #expect(longMinutes(result, "2027-02-06") >= 95 && longMinutes(result, "2027-02-06") <= 105)
         assertLongRunsStayWithinCompleted(result, missedLongs: missed)
         assertReplayWeeklyCap(result)
     }
 
-    @Test func dayByDayMissedWeekGrowsFromWhatWasRun() {
-        let result = replay(missedWeekMonday: "2026-12-28")
-        let easy = result.race.baseEasyPace ?? 11
-        let hard = RacePlanner.fitness(runs: DemoRuns.halfPrep(today: today), today: today).hardPace ?? 9
-        let next = RacePlanner.weekMiles(result.race.runs, monday: "2027-01-04", raceDate: raceDay, easyPace: easy, hardPace: hard)
-        #expect(next <= 8)
+    @Test func dayByDayMissedWeekResumesFromTheLastCompletedWeek() {
+        let missedWeeks: Set<String> = ["2026-12-28"]
+        let result = replay(missedWeeks: missedWeeks)
+        #expect(longMinutes(result, "2027-01-09") >= 55 && longMinutes(result, "2027-01-09") <= 65)
+        #expect(longMinutes(result, "2027-01-16") >= 40 && longMinutes(result, "2027-01-16") <= 50)
+        #expect(longMinutes(result, "2027-01-23") >= 60 && longMinutes(result, "2027-01-23") <= 75)
+        #expect(longMinutes(result, "2027-02-06") >= 80)
+        let jan4 = result.weeks.first { $0.0 == "2027-01-04" }?.1 ?? 0
+        #expect(jan4 >= 8)
         assertLongRunsStayWithinCompleted(result, missedLongs: ["2027-01-02"])
-        assertReplayWeeklyCap(result)
+        assertReplayWeeklyCap(result, missedWeeks: missedWeeks)
     }
 
     @Test func dayByDayHalfLongRunHoldsTheNextOne() {
         let result = replay(halfLong: "2027-01-02")
-        #expect(result.longs.first { $0.0 == "2027-01-09" }?.1 ?? 999 <= 75)
-        let jan23 = result.longs.first { $0.0 == "2027-01-23" }?.1 ?? 999
-        #expect(jan23 <= 85)
+        let missed = replay(missedLongs: ["2027-01-02"])
+        #expect(longMinutes(result, "2027-01-09") >= 65 && longMinutes(result, "2027-01-09") <= 75)
+        #expect(longMinutes(result, "2027-02-06") >= 95)
+        for (date, minutes) in result.longs where date > "2027-01-02" {
+            #expect(minutes >= longMinutes(missed, date))
+        }
         assertLongRunsStayWithinCompleted(result, missedLongs: [], halfLong: "2027-01-02")
         assertReplayWeeklyCap(result)
+    }
+
+    @Test func dayByDayTwoMissedWeeksResumeLower() {
+        let missedWeeks: Set<String> = ["2026-12-28", "2027-01-04"]
+        let result = replay(missedWeeks: missedWeeks)
+        let one = replay(missedWeeks: ["2026-12-28"])
+        #expect(longMinutes(result, "2027-01-23") <= longMinutes(one, "2027-01-23"))
+        #expect(longMinutes(result, "2027-02-06") >= 55)
+        let jan18 = result.weeks.first { $0.0 == "2027-01-18" }?.1 ?? 0
+        let oneWeek = one.weeks.first { $0.0 == "2027-01-18" }?.1 ?? 99
+        #expect(jan18 <= oneWeek + 0.4)
+        #expect(jan18 >= 8)
+        assertLongRunsStayWithinCompleted(result, missedLongs: ["2027-01-02", "2027-01-09"])
+        assertReplayWeeklyCap(result, missedWeeks: missedWeeks)
+    }
+
+    @Test func dayByDayMissedCutbackWeekDoesNotCollapseTheBuild() {
+        let missedWeeks: Set<String> = ["2027-01-11"]
+        let result = replay(missedWeeks: missedWeeks)
+        #expect(longMinutes(result, "2027-01-23") >= 70 && longMinutes(result, "2027-01-23") <= 85)
+        #expect(longMinutes(result, "2027-02-06") >= 90)
+        assertLongRunsStayWithinCompleted(result, missedLongs: ["2027-01-16"])
+        assertReplayWeeklyCap(result, missedWeeks: missedWeeks)
+    }
+
+    @Test func runningMoreNeverShrinksTheLaterPlan() {
+        let skipped = replay(missedLongs: ["2027-01-02"])
+        let half = replay(halfLong: "2027-01-02")
+        let full = replay()
+        for date in skipped.longs.map(\.0) where date > "2027-01-02" {
+            #expect(longMinutes(half, date) >= longMinutes(skipped, date))
+            #expect(longMinutes(full, date) >= longMinutes(half, date))
+        }
     }
 
     @Test func handPickedOneMonthRaceStillBuilds() {

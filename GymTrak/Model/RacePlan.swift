@@ -237,8 +237,13 @@ enum RacePlanner {
         var peakLong = baseLongest
         var previousWasCutback = false
         var missedLongStreak = 0
+        var missedWeekStreak = 0
+        var lastCompletedLong = baseLongest
+        var lastCompletedBuildBudget = baseWeekly
+        var holdLongAtCompleted = false
         var claimed: Set<String> = []
         var observedLongs: Set<String> = []
+        var observedWeeks: Set<String> = []
 
         while date <= raceDate {
             let monday = DateKey.mondayKey(DateKey.date(date))
@@ -263,13 +268,15 @@ enum RacePlanner {
                 } else if let hit {
                     let short = hit.miles < plannedMiles * 0.75
                     if short {
+                        // A short long run is a miss. Keep the level reached before it.
                         missedLongStreak += 1
-                        lastBuildLong = min(lastBuildLong, hit.miles)
                     } else {
                         missedLongStreak = 0
                         // A longer-than-planned run cannot raise the build past the normal step.
                         let step = weekIndex == 0 ? lastBuildLong : lastBuildLong + longIncreaseCap
                         lastBuildLong = min(max(hit.miles, weekIndex == 0 ? baseLongest : lastBuildLong), step, longCap)
+                        lastCompletedLong = lastBuildLong
+                        holdLongAtCompleted = false
                     }
                     peakLong = max(peakLong, lastBuildLong)
                     previousWasCutback = false
@@ -279,35 +286,46 @@ enum RacePlanner {
                 }
             }
 
-            // A finished full week sets the weekly level from miles actually run.
-            if weekEnd < today, monday >= startedOn, !taperWeek, !cutback {
+            // A finished week sets the weekly level. An empty week never becomes the base.
+            if weekEnd < today, monday >= startedOn, !taperWeek, !observedWeeks.contains(monday) {
+                observedWeeks.insert(monday)
                 let done = completedMiles(runs: runs, monday: monday, weekEnd: weekEnd, planned: previous)
                 let plannedWeek = previous.map { plannedMiles($0, monday: monday, weekEnd: weekEnd, raceDate: raceDate, easyPace: pace, hardPace: hardPace) } ?? lastBuildBudget
                 var weekClaim: Set<String> = []
                 let longHit = longDate.flatMap { matchedRun(on: $0, runs: runs, claimed: &weekClaim) }
                 let plannedLong = longDate.flatMap { previous?.runs[$0] }.map { Double($0.durationMin) / pace } ?? lastBuildLong
-                let longShort = longDate.map { $0 < today } == true && (longHit == nil || (longHit?.miles ?? 0) < plannedLong * 0.75)
+                let longShort = longDate != nil && (longHit == nil || (longHit?.miles ?? 0) < plannedLong * 0.75)
                 let othersDone = done >= max(0, plannedWeek - plannedLong) * 0.7
-                if done < max(plannedWeek, 1) * 0.85, !(longShort && othersDone) {
-                    // The week itself was missed or cut short. Grow from what was run.
-                    lastBuildBudget = max(done, 3)
+                let mostlyMissed = done < plannedWeek * 0.85 && !(longShort && othersDone)
+                if mostlyMissed {
+                    missedWeekStreak += 1
+                    let factor = missedWeekStreak >= 3 ? 0.50 : (missedWeekStreak == 2 ? 0.70 : 0.85)
+                    lastBuildBudget = max(lastCompletedBuildBudget * factor, done)
                     prevBudget = lastBuildBudget
-                } else if !longShort {
-                    lastBuildBudget = max(done, plannedWeek)
+                    holdLongAtCompleted = true
+                    previousWasCutback = false
+                } else if cutback {
+                    missedWeekStreak = 0
+                    previousWasCutback = true
+                } else if longShort {
+                    // Only the long run was missed or short. Keep the week, and do not lower the long-run level.
+                    missedWeekStreak = 0
+                    lastBuildBudget = max(lastCompletedBuildBudget, done)
                     prevBudget = lastBuildBudget
+                    previousWasCutback = false
                 } else {
-                    // Only the long run was short. Keep the week from snapping back up, and do not collapse it.
-                    lastBuildBudget = max(lastBuildBudget, done)
+                    missedWeekStreak = 0
+                    lastCompletedBuildBudget = max(done, plannedWeek)
+                    lastBuildBudget = lastCompletedBuildBudget
                     prevBudget = lastBuildBudget
+                    previousWasCutback = false
                 }
-            } else if weekEnd < today, cutback {
-                previousWasCutback = true
             }
 
             var budget: Double
             if taperWeek {
                 budget = min(prevBudget * 0.70, lastBuildBudget * 0.70)
-            } else if cutback {
+            } else if cutback && missedWeekStreak == 0 {
                 budget = lastBuildBudget * cutbackShare
             } else if previousWasCutback {
                 budget = lastBuildBudget * (1 + weeklyIncreaseCap)
@@ -343,6 +361,7 @@ enum RacePlanner {
                             target = lastBuildLong + longIncreaseCap
                         }
                         if !taper { target = min(target, ceiling + longIncreaseCap) }
+                        if holdLongAtCompleted && !taper && !cutback { target = min(target, lastCompletedLong) }
                         target = min(target, longCap, budget * longWeekShare)
                         if !taper && !cutback && cursor >= today { lastBuildLong = target }
                         peakLong = max(peakLong, taper || cutback ? peakLong : target)
