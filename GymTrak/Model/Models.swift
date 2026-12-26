@@ -181,6 +181,8 @@ struct ProgramWeek: Codable, Identifiable, Hashable, Sendable {
     var isDeload: Bool
     var slots: [ProgramSlot]
     var updatedAt: EpochMs
+    /// Zone 2 plan only: which written week this is (0 = the first). A repeated week keeps its step.
+    var step: Int?
 
     func slot(_ dow: Dow) -> ProgramSlot? { slots.first { $0.dow == dow } }
 }
@@ -319,6 +321,8 @@ struct Snapshot: Codable, Sendable {
     var race: RaceGoal?
     /// Last one-time plan update applied to this data (see `PlanUpdate`). Absent means none.
     var planVersion: Int?
+    /// Changes the app made to the run plan on its own, oldest first, each with its reason. See `RunAdjust`.
+    var runChanges: [RunChange]?
 
     var maxUpdatedAt: EpochMs {
         var m: EpochMs = 0

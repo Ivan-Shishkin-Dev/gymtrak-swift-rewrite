@@ -18,7 +18,8 @@ enum Coach {
     }
 
     /// More days than this since an exercise was last done means repeat the last load, never raise it.
-    static let daysOffHold = 14
+    /// Each lift comes round once a week, so this is one missed week or more.
+    static let daysOffHold = 13
 }
 
 // MARK: - Lifts

@@ -34,6 +34,23 @@ struct RunPlanView: View {
             .font(.subheadline)
             .listRowBackground(Page.fill)
 
+            let changes = db.activeRunChanges
+            if !changes.isEmpty {
+                Section {
+                    ForEach(changes.reversed()) { change in
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(change.reason).foregroundStyle(Page.text)
+                            Text(DateKey.label(change.date, "EEE, MMM d")).font(.subheadline).foregroundStyle(Page.secondary)
+                        }
+                    }
+                    Button("Undo last change") { store.mutate { $0.undoLatestRunChange() } }
+                        .buttonStyle(ControlButtonStyle(wide: true)).bareRow()
+                } header: { Text("Changes") } footer: {
+                    Footnote("The plan adjusts to the runs you did. Undo puts the weeks back; the same change is not made again.")
+                }
+                .listRowBackground(Page.fill)
+            }
+
             Section {
                 ForEach(db.weeks) { week in
                     weekRow(week, current: week.startDate == thisMonday, runDates: connections.runDates)
