@@ -40,6 +40,8 @@ final class Connections {
     private(set) var activity: [String: DayActivity] = [:]
     /// Minutes asleep, by the date you woke up. Apple's Sleep Score itself isn't readable by other apps.
     private(set) var sleepMinutes: [String: Double] = [:]
+    /// Weekly average body weight in pounds, oldest first, for the last eight weeks.
+    private(set) var weights: [WeekWeight] = []
     /// Resting heart rate, HRV and VO2 max when Health has them. Used only to ease the race plan.
     private(set) var recovery = RecoverySignals()
 
@@ -83,6 +85,7 @@ final class Connections {
             activity = await healthActivity()
             sleepMinutes = await healthSleep()
             recovery = await healthRecovery()
+            weights = await healthWeights()
         }
         if Store.isDemo && merged.isEmpty {
             merged = DemoRuns.halfPrep()
@@ -103,7 +106,8 @@ final class Connections {
     private static let healthRead: Set<HKObjectType> = [
         HKObjectType.workoutType(), HKQuantityType(.heartRate), HKQuantityType(.distanceWalkingRunning),
         HKQuantityType(.stepCount), HKQuantityType(.activeEnergyBurned), HKCategoryType(.sleepAnalysis),
-        HKQuantityType(.restingHeartRate), HKQuantityType(.heartRateVariabilitySDNN), HKQuantityType(.vo2Max)]
+        HKQuantityType(.restingHeartRate), HKQuantityType(.heartRateVariabilitySDNN), HKQuantityType(.vo2Max),
+        HKQuantityType(.bodyMass)]
     private static let healthShare: Set<HKSampleType> = [HKObjectType.workoutType()]
 
     func connectHealth() async {
@@ -156,6 +160,16 @@ final class Connections {
             sortDescriptors: [SortDescriptor(\.startDate)])
         guard let samples = try? await descriptor.result(for: health) else { return [:] }
         return sleepByWakeDate(samples.filter { asleep.contains($0.value) }.map { DateInterval(start: $0.startDate, end: $0.endDate) })
+    }
+
+    /// Body weight readings from the last eight weeks, averaged per week.
+    private func healthWeights() async -> [WeekWeight] {
+        let start = DateKey.date(DateKey.addDays(DateKey.mondayKey(Date()), -49))
+        let descriptor = HKSampleQueryDescriptor(
+            predicates: [.quantitySample(type: HKQuantityType(.bodyMass), predicate: HKQuery.predicateForSamples(withStart: start, end: nil))],
+            sortDescriptors: [SortDescriptor(\.startDate)])
+        guard let samples = try? await descriptor.result(for: health) else { return [] }
+        return weeklyWeights(samples.map { (DateKey.key($0.startDate), $0.quantity.doubleValue(for: .pound())) })
     }
 
     /// Latest resting HR, HRV and VO2, plus a short baseline from the last two weeks.

@@ -43,6 +43,10 @@ struct TodayView: View {
             if let week = db.scheduleWeek(now) {
                 properties(week, todayKey: todayKey)
                 raceCard(db, todayKey: todayKey)
+                PageSection("This week") {
+                    OnTrackCard(week: db.trackWeek(today: now, synced: connections.runs), goals: db.goalLines(),
+                                weights: connections.weights)
+                }
                 let record = db.activityRecord(today: now, runDates: connections.runDates)
                 PageSection("Adherence") { CalendarKey() } content: {
                     TrackRecord(days: record, isRest: db.isRestDay)
@@ -160,9 +164,14 @@ struct TodayView: View {
                             Spacer()
                             Text(db.zone2WeekLabel(todayKey)).foregroundStyle(Page.secondary)
                         }
-                        if let week = db.scheduleWeek(DateKey.date(todayKey)) {
-                            Text(week.slots.compactMap { $0.run.map { "\($0.durationMin)" } }.joined(separator: " / ") + " min this week")
+                        let started = todayKey >= (db.zone2Start ?? todayKey)
+                        if let week = started ? db.scheduleWeek(DateKey.date(todayKey)) : db.weeks.first {
+                            Text(week.slots.compactMap { $0.run.map { "\($0.durationMin)" } }.joined(separator: " / ")
+                                 + (started ? " min this week" : " min in week 1"))
                                 .foregroundStyle(Page.text)
+                        }
+                        if let change = db.latestRunChange(today: todayKey) {
+                            Text(change.reason).font(.subheadline).foregroundStyle(Page.text)
                         }
                         Text("About \(fmtPace(db.zone2Pace(runs: connections.runs))). All easy.")
                             .font(.subheadline).foregroundStyle(Page.secondary)
