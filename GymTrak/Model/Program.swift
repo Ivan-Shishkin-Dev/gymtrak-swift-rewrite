@@ -70,9 +70,14 @@ extension Snapshot {
         return !w.isEmpty && w.allSatisfy { $0.phase == Zone2Plan.phase }
     }
 
+    /// The Monday the Zone 2 plan starts, or nil without one.
+    var zone2Start: String? { isZone2Plan ? weeks.first?.startDate : nil
+    }
+
     /// The schedule for the week containing `d`.
     /// On the Zone 2 plan each week is looked up by its own Monday; the last week repeats after the plan ends.
-    /// Before the plan starts, the first week shows without its pace test.
+    /// Before the plan starts no plan week shows: the lift days, the run days as they were (so past
+    /// weeks keep their marks), and an optional short easy run on Saturday.
     func template(for d: Date) -> ProgramWeek? {
         let list = weeks
         guard isZone2Plan else {
@@ -84,7 +89,10 @@ extension Snapshot {
         guard var first = list.first else { return nil }
         first.slots = first.slots.map { slot in
             var s = slot
-            if s.run?.label == .paceTest { s.run?.label = .long }
+            if slot.dow == .sat, slot.run != nil {
+                s.run = Zone2Plan.run(.easy, minutes: Zone2Plan.leadInMin, timing: slot.liftDayId == nil ? .standalone : .afterLift)
+                s.run?.notes = Zone2Plan.leadInNote
+            }
             return s
         }
         return first

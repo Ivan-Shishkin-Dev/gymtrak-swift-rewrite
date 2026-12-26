@@ -15,6 +15,9 @@ enum Zone2Plan {
     static let testLow = 145
     /// Easy pace milestones, minutes per mile. The first is where to start.
     static let paceSteps: [Double] = [13, 12, 11, 10, 9.5]
+    /// The Saturday before the plan starts: a short easy run, optional.
+    static let leadInMin = 25
+    static let leadInNote = "Optional. The plan starts Monday."
     static let testWarmupMin = 10
     static let testSteadyMin = 30
 
@@ -58,7 +61,7 @@ enum Zone2Plan {
             ]
             return ProgramWeek(id: i + 1, phase: phase, startDate: week.monday, isDeload: false,
                                slots: Dow.allCases.map { ProgramSlot(dow: $0, liftDayId: lifts[$0], run: runs[$0]) },
-                               updatedAt: now)
+                               updatedAt: now, step: i)
         }
     }
 
@@ -101,9 +104,8 @@ extension Snapshot {
     /// Recorded runs on pace-test days, newest first. A test counts when it is long enough to hold the
     /// steady half hour and heart rate stayed in zone, so a hard run never moves the pace step.
     func paceTests(runs: [RunActivity]) -> [PaceTest] {
-        guard isZone2Plan, let first = weeks.first else { return [] }
-        let earliest = DateKey.addDays(first.startDate, -7)
-        return runs.filter { $0.date >= earliest && $0.miles > 0.4 && $0.minutes >= Double(Zone2Plan.testSteadyMin) }
+        guard let start = zone2Start else { return [] }
+        return runs.filter { $0.date >= start && $0.miles > 0.4 && $0.minutes >= Double(Zone2Plan.testSteadyMin) }
             .filter { ($0.avgHR ?? 0) <= Double(Zone2Plan.jogCap + 2) }
             .filter { run in
                 let d = DateKey.date(run.date)

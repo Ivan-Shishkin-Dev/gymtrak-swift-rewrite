@@ -265,8 +265,9 @@ import Testing
             let d = DateKey.date(date)
             return s.scheduleWeek(d)?.slot(DateKey.dow(d))?.run.map { "\($0.label.rawValue) \($0.durationMin)" }
         }
-        // The Saturday before the plan starts is week 1's long run, without the pace test.
-        #expect(run("2026-12-26") == "Long Run 40")
+        // The Saturday before the plan starts is a short optional easy run, and Sunday is off.
+        #expect(run("2026-12-26") == "Easy Run 25" && run("2026-12-27") == nil)
+        #expect(s.plannedRun(on: "2026-12-26", today: "2026-12-26")?.notes == Zone2Plan.leadInNote)
         #expect(run("2026-12-28") == "Easy Run 20" && run("2026-12-30") == "Easy Run 25" && run("2027-01-02") == "Pace Test 40")
         #expect(run("2026-12-29") == nil && run("2027-01-01") == nil && run("2027-01-03") == nil)
         #expect(run("2027-01-09") == "Long Run 44" && run("2027-02-10") == "Easy Run 40" && run("2027-02-20") == "Pace Test 40")
