@@ -22,6 +22,9 @@ struct ExerciseHistoryView: View {
             } else {
                 List {
                     Group {
+                    if let goal = ex.goal {
+                        Section { LabeledContent("Goal", value: coachTarget(weight: goal.weight, reps: bareReps(goal.reps))) }
+                    }
                     if points.count >= 2 {
                         Section {
                             Chart(points) { p in

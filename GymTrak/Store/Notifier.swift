@@ -55,14 +55,16 @@ enum Notifier {
             let slot = data.slot(on: day)
             let done = data.isDone(day)
 
-            if slot.kind != .rest && !done {
+            // An optional run before the Zone 2 plan starts gets no reminder.
+            let optional = slot.kind == .run && key < (db.zone2Start ?? "")
+            if slot.kind != .rest && !done && !optional {
                 if prefs.workout, at(day, prefs.workoutTime) > now {
                     out.append(.init(id: "\(prefix)workout-\(key)", title: "\(slot.title) today", body: "",
                                      fireDate: at(day, prefs.workoutTime)))
                 }
                 if prefs.missed, at(day, prefs.missedTime) > now {
                     out.append(.init(id: "\(prefix)missed-\(key)", title: "\(slot.title) isn't logged yet",
-                                     body: "Still time to keep the week clean.", fireDate: at(day, prefs.missedTime)))
+                                     body: "It's on today's plan if you still want it.", fireDate: at(day, prefs.missedTime)))
                 }
             }
 

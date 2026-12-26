@@ -139,6 +139,13 @@ func numericReps(_ token: String) -> Double? {
     capture(token, #"(\d+)"#)?[1].flatMap(Double.init)
 }
 
+/// "× 8-12" → 8...12. Nil for a single number.
+func parseRepRange(_ token: String) -> ClosedRange<Int>? {
+    guard let m = capture(token, #"(\d+)\s*[-–]\s*(\d+)"#), let lo = m[1].flatMap(Int.init), let hi = m[2].flatMap(Int.init),
+          lo < hi else { return nil }
+    return lo...hi
+}
+
 /// "× 6" → "6".
 func bareReps(_ reps: String) -> String {
     reps.replacingOccurrences(of: #"^\s*[×x]\s*"#, with: "", options: [.regularExpression, .caseInsensitive])

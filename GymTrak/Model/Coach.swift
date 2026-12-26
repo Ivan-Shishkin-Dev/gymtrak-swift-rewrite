@@ -16,6 +16,10 @@ enum Coach {
         get { UserDefaults.standard.object(forKey: "gt_coach_auto") as? Bool ?? true }
         set { UserDefaults.standard.set(newValue, forKey: "gt_coach_auto") }
     }
+
+    /// More days than this since an exercise was last done means repeat the last load, never raise it.
+    /// Each lift comes round once a week, so this is one missed week or more.
+    static let daysOffHold = 13
 }
 
 // MARK: - Lifts
@@ -184,6 +188,15 @@ extension Snapshot {
 
     /// What to aim for next time on this exercise.
     func liftAdvice(for ex: Exercise, deload: Bool = false, today: String = DateKey.key(Date())) -> LiftAdvice {
+        if planHolds(ex) {
+            // Loads written into the plan on purpose are the target as they stand, whatever the last sessions suggest.
+            let rows = ex.rows
+            var a = LiftAdvice(kind: .hold, steps: 0,
+                               target: coachTarget(weight: rows[0].weight, reps: bareReps(rows[0].reps)), range: nil,
+                               why: "New plan. Start here.", trend: nil, explain: true)
+            a.sets = rows.map { coachTarget(weight: $0.weight, reps: bareReps($0.reps)) }
+            return a
+        }
         let ex = coachBaseline(ex)
         var a = rawLiftAdvice(for: ex, deload: deload, today: today)
         a.sets = ex.rows.enumerated().map { i, row in
@@ -194,10 +207,53 @@ extension Snapshot {
         return a
     }
 
+    /// True until a workout with this exercise is finished after its plan loads were set.
+    func planHolds(_ ex: Exercise) -> Bool {
+        guard let since = ex.planSetAt else { return false }
+        let later = Set(sessions.filter { !$0.isDeleted && !$0.isRun && ($0.finishedAt ?? 0) > since }.map(\.id))
+        return !sets.contains { $0.exerciseId == ex.id && $0.isDone && later.contains($0.sessionId) }
+    }
+
+    /// A rep range ("8-12") builds reps first: add weight after the top of the range twice in a row,
+    /// drop a step after falling under the bottom twice, otherwise keep the weight and add reps.
+    private func rangeAdvice(for ex: Exercise, range: ClosedRange<Int>, deload: Bool, today: String) -> LiftAdvice {
+        let type = ex.effectiveLoadType
+        let base = ex.rows.first ?? SetRow(weight: "", reps: "")
+        let inc = coachIncrement(ex, base.weight)
+        let reps = "\(range.lowerBound)-\(range.upperBound)"
+        let (real, switched) = sameSetup(liftHistory(for: ex, before: nil, limit: 6).filter { !$0.deload })
+        func advice(_ kind: LiftAdvice.Kind, _ steps: Int, _ why: String, explain: Bool = false) -> LiftAdvice {
+            LiftAdvice(kind: kind, steps: steps, target: coachTarget(weight: coachShift(base.weight, ex: ex, steps: steps), reps: reps),
+                       range: nil, why: why, trend: trendText(real), explain: explain)
+        }
+        if deload { return advice(.deload, -1, "Deload week. Light and crisp.") }
+        guard let last = real.first else { return advice(.new, 0, "First time. Find a solid set.", explain: true) }
+        let gap = DateKey.calendar.dateComponents([.day], from: DateKey.date(last.date), to: DateKey.date(today)).day ?? 0
+        if gap > Coach.daysOffHold { return advice(.hold, 0, "\(gap) days off. Match last time.", explain: true) }
+        if switched { return advice(.hold, 0, "New setup. Repeat it, then build.", explain: true) }
+        let top = range.upperBound, bottom = range.lowerBound
+        let prev = real.dropFirst().first
+        let sameLoad = prev?.sets.first?.score == last.sets.first?.score
+        let atTop = last.sets.allSatisfy { $0.reps >= top }
+        if atTop, let rir = last.sets[0].rir, rir >= 3 { return advice(.push, 1, "3+ left. Add \(incLabel(type, inc)).") }
+        if atTop, let rir = last.sets[0].rir, rir == 0 { return advice(.hold, 0, "To failure. Repeat it.") }
+        if atTop, sameLoad, prev?.sets.allSatisfy({ $0.reps >= top }) == true {
+            return advice(.push, 1, "\(top)s twice. Add \(incLabel(type, inc)).")
+        }
+        if atTop { return advice(.hold, 0, "Hit \(top)s. Once more, then add \(incLabel(type, inc)).") }
+        let under = last.sets.contains { $0.reps < bottom }
+        if under, let prev, prev.sets.contains(where: { $0.reps < bottom }),
+           let a = last.sets.first?.score, let b = prev.sets.first?.score, a >= b {
+            return advice(.backoff, -1, "Under \(bottom) twice. Drop \(incLabel(type, inc)).", explain: true)
+        }
+        return advice(.hold, 0, "Build to \(top) reps, then add.")
+    }
+
     private func rawLiftAdvice(for ex: Exercise, deload: Bool, today: String) -> LiftAdvice {
         let type = ex.effectiveLoadType
         let rows = ex.rows
         let base = rows.first ?? SetRow(weight: "", reps: "")
+        if let range = parseRepRange(base.reps) { return rangeAdvice(for: ex, range: range, deload: deload, today: today) }
         let inc = coachIncrement(ex, base.weight)
         let incScore = inc
         let history = liftHistory(for: ex, before: nil, limit: 6)
@@ -257,7 +313,7 @@ extension Snapshot {
         let hitAll = last.sets.allSatisfy { $0.reps >= $0.target }
         let missedSets = last.sets.filter { $0.reps < $0.target }.count
 
-        if gap > 14 {
+        if gap > Coach.daysOffHold {
             return LiftAdvice(kind: .hold, steps: 0, target: target(0), range: loadRange(-1, 0),
                               why: "\(gap) days off. Match last time.", trend: trend, reps: goals, explain: true)
         }

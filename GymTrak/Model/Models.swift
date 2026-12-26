@@ -65,6 +65,11 @@ struct Exercise: Codable, Identifiable, Hashable, Sendable {
     var warmupRows: [SetRow]?
     /// Compound lift (aims for 6 reps) or not (8). nil = guessed from the name.
     var compound: Bool?
+    /// Where this lift is headed ("3 pl" × 6). Display only; the coach never reads it.
+    var goal: SetRow?
+    /// Set when the plan's loads were written on purpose. The coach starts from them, unchanged,
+    /// until a workout with this exercise is finished after this time.
+    var planSetAt: EpochMs?
     var updatedAt: EpochMs
 
     /// Per-set loads; falls back to `sets` copies of weight/reps for legacy rows.
@@ -107,18 +112,20 @@ enum RunLabel: String, Codable, CaseIterable, Sendable {
     case intervals = "Intervals"
     case tempo = "Tempo Run"
     case timeTrial = "Time Trial"
+    /// Zone 2 check: warm up, then 30 min at a steady heart rate on the same route.
+    case paceTest = "Pace Test"
 
     /// How hard the run should feel, in two words.
     var effort: String {
         switch self {
-        case .easy, .long: "Zone 2"
+        case .easy, .long, .paceTest: "Zone 2"
         case .intervals: "Hard reps"
         case .tempo: "Steady hard"
         case .timeTrial: "Race effort"
         }
     }
 
-    var isEasy: Bool { self == .easy || self == .long }
+    var isEasy: Bool { self == .easy || self == .long || self == .paceTest }
 }
 
 enum RunTiming: String, Codable, Sendable {
@@ -174,6 +181,8 @@ struct ProgramWeek: Codable, Identifiable, Hashable, Sendable {
     var isDeload: Bool
     var slots: [ProgramSlot]
     var updatedAt: EpochMs
+    /// Zone 2 plan only: which written week this is (0 = the first). A repeated week keeps its step.
+    var step: Int?
 
     func slot(_ dow: Dow) -> ProgramSlot? { slots.first { $0.dow == dow } }
 }
@@ -310,6 +319,10 @@ struct Snapshot: Codable, Sendable {
     var warmups: [WorkoutSet]?
     /// Half-marathon plan. Absent on backups made before races existed.
     var race: RaceGoal?
+    /// Last one-time plan update applied to this data (see `PlanUpdate`). Absent means none.
+    var planVersion: Int?
+    /// Changes the app made to the run plan on its own, oldest first, each with its reason. See `RunAdjust`.
+    var runChanges: [RunChange]?
 
     var maxUpdatedAt: EpochMs {
         var m: EpochMs = 0

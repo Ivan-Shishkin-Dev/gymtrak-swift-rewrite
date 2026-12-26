@@ -781,7 +781,7 @@ extension Snapshot {
     func plannedRun(on date: String, today: String = DateKey.key(Date())) -> RunPrescription? {
         if raceActive(on: date, today: today) { return race?.runs[date] }
         let d = DateKey.date(date)
-        return scheduleTemplate?.slot(DateKey.dow(d))?.run
+        return template(for: d)?.slot(DateKey.dow(d))?.run
     }
 
     mutating func saveRace(date: String, goalSeconds: Int?, runs: [RunActivity], recovery: RecoverySignals,

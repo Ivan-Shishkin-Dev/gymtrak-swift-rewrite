@@ -131,6 +131,11 @@ struct RootView: View {
     /// Rebuild remaining race runs from the latest Health data, including recovery-only changes.
     private func refreshRacePlan() {
         store.mutate { $0.refreshRace(runs: connections.runs, recovery: connections.recovery) }
+        // The Zone 2 plan adjusts from the runs done. Only save when a rule changed something.
+        var trial = store.db
+        if trial.adjustRuns(runs: trial.allRuns(synced: connections.runs)) {
+            store.mutate { $0.adjustRuns(runs: $0.allRuns(synced: connections.runs)) }
+        }
     }
 
     /// One bar above the tab bar while a workout is open: progress, rest, Resume.

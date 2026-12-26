@@ -40,6 +40,8 @@ final class Connections {
     private(set) var activity: [String: DayActivity] = [:]
     /// Minutes asleep, by the date you woke up. Apple's Sleep Score itself isn't readable by other apps.
     private(set) var sleepMinutes: [String: Double] = [:]
+    /// Weekly average body weight in pounds, oldest first, for the last eight weeks.
+    private(set) var weights: [WeekWeight] = []
     /// Resting heart rate, HRV and VO2 max when Health has them. Used only to ease the race plan.
     private(set) var recovery = RecoverySignals()
 
@@ -76,23 +78,21 @@ final class Connections {
         defer { refreshing = false }
         var merged: [RunActivity] = []
         if healthConnected {
+            lastError = nil
             // Asks only for types not answered yet (sleep, for people who connected before it was added).
             try? await health.requestAuthorization(toShare: Self.healthShare, read: Self.healthRead)
             do { merged += try await healthRuns() } catch { lastError = "Health: \(error.localizedDescription)" }
             activity = await healthActivity()
             sleepMinutes = await healthSleep()
             recovery = await healthRecovery()
+            weights = await healthWeights()
         }
         if Store.isDemo && merged.isEmpty {
             merged = DemoRuns.halfPrep()
         }
-        // The same run saved twice (say, by the watch and by Strava) counts once.
-        var seen: [String: RunActivity] = [:]
-        for r in merged {
-            let key = "\(r.date)-\(Int(r.start.timeIntervalSince1970 / 600))"
-            if seen[key] == nil { seen[key] = r }
-        }
-        runs = seen.values.sorted { $0.start > $1.start }
+        // A failed Health read keeps what was already here.
+        guard lastError == nil || !merged.isEmpty else { return }
+        runs = mergeRuns(fetched: merged, cached: runs, since: Self.runsSince())
         try? JSONEncoder().encode(runs).write(to: cacheURL, options: .atomic)
     }
 
@@ -106,7 +106,8 @@ final class Connections {
     private static let healthRead: Set<HKObjectType> = [
         HKObjectType.workoutType(), HKQuantityType(.heartRate), HKQuantityType(.distanceWalkingRunning),
         HKQuantityType(.stepCount), HKQuantityType(.activeEnergyBurned), HKCategoryType(.sleepAnalysis),
-        HKQuantityType(.restingHeartRate), HKQuantityType(.heartRateVariabilitySDNN), HKQuantityType(.vo2Max)]
+        HKQuantityType(.restingHeartRate), HKQuantityType(.heartRateVariabilitySDNN), HKQuantityType(.vo2Max),
+        HKQuantityType(.bodyMass)]
     private static let healthShare: Set<HKSampleType> = [HKObjectType.workoutType()]
 
     func connectHealth() async {
@@ -128,13 +129,17 @@ final class Connections {
         if Store.isDemo { runs = DemoRuns.halfPrep() }
     }
 
+    /// How far back runs are read from Health on each refresh. Older runs stay from earlier reads.
+    static let runWindowDays = 365
+    static func runsSince(_ now: Date = Date()) -> Date { now.addingTimeInterval(-Double(runWindowDays) * 86_400) }
+
     private func healthRuns() async throws -> [RunActivity] {
-        let since = Date().addingTimeInterval(-90 * 86_400)
+        let since = Self.runsSince()
         let predicate = HKQuery.predicateForWorkouts(with: .running)
         let range = HKQuery.predicateForSamples(withStart: since, end: nil)
         let descriptor = HKSampleQueryDescriptor(
             predicates: [.workout(NSCompoundPredicate(andPredicateWithSubpredicates: [predicate, range]))],
-            sortDescriptors: [SortDescriptor(\.startDate, order: .reverse)], limit: 100)
+            sortDescriptors: [SortDescriptor(\.startDate, order: .reverse)], limit: 1000)
         let workouts = try await descriptor.result(for: health)
         return workouts.map { w in
             let meters = w.statistics(for: HKQuantityType(.distanceWalkingRunning))?.sumQuantity()?.doubleValue(for: .meter()) ?? 0
@@ -155,6 +160,16 @@ final class Connections {
             sortDescriptors: [SortDescriptor(\.startDate)])
         guard let samples = try? await descriptor.result(for: health) else { return [:] }
         return sleepByWakeDate(samples.filter { asleep.contains($0.value) }.map { DateInterval(start: $0.startDate, end: $0.endDate) })
+    }
+
+    /// Body weight readings from the last eight weeks, averaged per week.
+    private func healthWeights() async -> [WeekWeight] {
+        let start = DateKey.date(DateKey.addDays(DateKey.mondayKey(Date()), -49))
+        let descriptor = HKSampleQueryDescriptor(
+            predicates: [.quantitySample(type: HKQuantityType(.bodyMass), predicate: HKQuery.predicateForSamples(withStart: start, end: nil))],
+            sortDescriptors: [SortDescriptor(\.startDate)])
+        guard let samples = try? await descriptor.result(for: health) else { return [] }
+        return weeklyWeights(samples.map { (DateKey.key($0.startDate), $0.quantity.doubleValue(for: .pound())) })
     }
 
     /// Latest resting HR, HRV and VO2, plus a short baseline from the last two weeks.
@@ -223,6 +238,18 @@ final class Connections {
             lastError = "Health: \(error.localizedDescription)"
         }
     }
+}
+
+/// The runs to keep after a Health read. Inside the read window Health is the truth, so a run deleted there goes.
+/// Runs from before the window were read earlier and stay, so History never loses old runs as time passes.
+/// The same run saved twice (say, by the watch and by Strava) counts once.
+func mergeRuns(fetched: [RunActivity], cached: [RunActivity], since: Date) -> [RunActivity] {
+    var seen: [String: RunActivity] = [:]
+    for r in fetched + cached.filter({ $0.start < since }) {
+        let key = "\(r.date)-\(Int(r.start.timeIntervalSince1970 / 600))"
+        if seen[key] == nil { seen[key] = r }
+    }
+    return seen.values.sorted { $0.start > $1.start }
 }
 
 /// Minutes asleep per wake date. Overlaps merge first so two sources don't double count.
