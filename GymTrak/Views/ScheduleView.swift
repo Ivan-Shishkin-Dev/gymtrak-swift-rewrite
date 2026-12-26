@@ -8,6 +8,9 @@ struct ScheduleView: View {
 
     var body: some View {
         Form {
+            if store.db.isZone2Plan {
+                Section {} footer: { Footnote("Run lengths follow the Zone 2 plan week by week. A length changed here is for this week only.") }
+            }
             if let draft {
                 ForEach(Dow.allCases, id: \.self) { dow in
                     if let i = draft.slots.firstIndex(where: { $0.dow == dow }) {

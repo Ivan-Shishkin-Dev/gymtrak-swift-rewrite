@@ -149,6 +149,30 @@ struct TodayView: View {
                 }
                 .buttonStyle(.plain)
             }
+        } else if db.isZone2Plan {
+            PageSection("Run plan") {
+                NavigationLink {
+                    RunPlanView().clearsDock()
+                } label: {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Text("Zone 2").font(.title3.bold())
+                            Spacer()
+                            Text(db.zone2WeekLabel(todayKey)).foregroundStyle(Page.secondary)
+                        }
+                        if let week = db.scheduleWeek(DateKey.date(todayKey)) {
+                            Text(week.slots.compactMap { $0.run.map { "\($0.durationMin)" } }.joined(separator: " / ") + " min this week")
+                                .foregroundStyle(Page.text)
+                        }
+                        Text("About \(fmtPace(db.zone2Pace(runs: connections.runs))). All easy.")
+                            .font(.subheadline).foregroundStyle(Page.secondary)
+                    }
+                    .foregroundStyle(Page.text)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(20).panel()
+                }
+                .buttonStyle(.plain)
+            }
         } else {
             NavigationLink { RaceSetupView().clearsDock() } label: {
                 HStack {
@@ -277,7 +301,7 @@ struct DayScreen: View {
                             PropertyRow(icon: "gauge.with.dots.needle.33percent", label: "Effort") { Text(run.label.effort) }
                             PropertyRow(icon: "heart", label: "Heart rate") { Text("\(zoneLabel(run.hrZoneMin, run.hrZoneMax)) bpm") }
                             if run.label.isEasy {
-                                let advice = week.map { RunCoach.advice(run, date: date, schedule: $0, runs: connections.runs, followPlan: db.raceActive(on: date)) }
+                                let advice = week.map { runAdvice(db, run, schedule: $0) }
                                 PropertyRow(icon: "location", label: "Distance") {
                                     Text("About \(milesMatchingPace(advice?.pace, minutes: run.durationMin, race: db.raceActive(on: date), runs: connections.runs, today: todayKey))")
                                 }
@@ -287,9 +311,7 @@ struct DayScreen: View {
                         if let logged = connections.run(on: date) {
                             PropertyRow(icon: "checkmark", label: "Done") { Text(logged.summary) }
                         } else if let week {
-                            let advice = RunCoach.advice(run, date: date, schedule: week, runs: connections.runs,
-                                                         followPlan: db.raceActive(on: date))
-                            RunCoachRow(advice: advice)
+                            RunCoachRow(advice: runAdvice(db, run, schedule: week))
                         }
                     }
                 }
@@ -301,6 +323,14 @@ struct DayScreen: View {
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(Page.bg, for: .navigationBar)
+    }
+}
+
+extension DayScreen {
+    /// The Zone 2 plan gives its own minutes, pace step and cues; otherwise the run coach reads recent runs.
+    fileprivate func runAdvice(_ db: Snapshot, _ run: RunPrescription, schedule: ProgramWeek) -> RunAdvice {
+        if db.followsZone2(on: date) { return db.zone2Advice(run, runs: connections.runs) }
+        return RunCoach.advice(run, date: date, schedule: schedule, runs: connections.runs, followPlan: db.raceActive(on: date))
     }
 }
 

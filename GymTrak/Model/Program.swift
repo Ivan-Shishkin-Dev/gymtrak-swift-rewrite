@@ -61,17 +61,40 @@ extension ProgramWeek {
 }
 
 extension Snapshot {
-    /// The one weekly schedule that repeats every week (no numbered weeks or deloads — the coach handles load).
-    var scheduleTemplate: ProgramWeek? {
-        let monday = DateKey.mondayKey(Date())
-        return weeks.last { $0.startDate <= monday } ?? weeks.first
+    /// The weekly schedule in force today. Without a run plan it is the one week that repeats.
+    var scheduleTemplate: ProgramWeek? { template(for: Date()) }
+
+    /// True when the weeks are the dated Zone 2 run plan: each week has its own run lengths.
+    var isZone2Plan: Bool {
+        let w = weeks
+        return !w.isEmpty && w.allSatisfy { $0.phase == Zone2Plan.phase }
+    }
+
+    /// The schedule for the week containing `d`.
+    /// On the Zone 2 plan each week is looked up by its own Monday; the last week repeats after the plan ends.
+    /// Before the plan starts, the first week shows without its pace test.
+    func template(for d: Date) -> ProgramWeek? {
+        let list = weeks
+        guard isZone2Plan else {
+            let monday = DateKey.mondayKey(Date())
+            return list.last { $0.startDate <= monday } ?? list.first
+        }
+        let monday = DateKey.mondayKey(d)
+        if let hit = list.last(where: { $0.startDate <= monday }) { return hit }
+        guard var first = list.first else { return nil }
+        first.slots = first.slots.map { slot in
+            var s = slot
+            if s.run?.label == .paceTest { s.run?.label = .long }
+            return s
+        }
+        return first
     }
 
     /// The schedule laid onto the week containing `d`.
     /// While a half-marathon plan is active, that day's planned run replaces the weekly one.
     /// Lift days stay. After the race, or when it is removed, the weekly runs return.
     func scheduleWeek(_ d: Date) -> ProgramWeek? {
-        guard var w = scheduleTemplate else { return nil }
+        guard var w = template(for: d) else { return nil }
         w.startDate = DateKey.mondayKey(d)
         w.isDeload = false
         let today = DateKey.key(Date())
@@ -133,7 +156,24 @@ extension Snapshot {
     }
 
     /// Save the weekly schedule as the only week.
+    /// On the Zone 2 plan the weeks stay: a changed lift day or a run switched on or off goes to every week,
+    /// and an edited run length only to the week that was edited.
     mutating func saveSchedule(_ week: ProgramWeek, now: EpochMs = nowMs()) {
+        if isZone2Plan, let base = scheduleTemplate {
+            programWeeks = weeks.map { original in
+                var w = original
+                for i in w.slots.indices {
+                    let dow = w.slots[i].dow
+                    guard let new = week.slot(dow), let old = base.slot(dow), new != old else { continue }
+                    w.slots[i].liftDayId = new.liftDayId
+                    if new.run == nil { w.slots[i].run = nil }
+                    else if old.run == nil || w.slots[i].run == nil || w.id == week.id { w.slots[i].run = new.run }
+                }
+                if w != original { w.updatedAt = now }
+                return w
+            }
+            return
+        }
         var w = week
         w.id = 1
         w.isDeload = false
@@ -251,6 +291,7 @@ private let runs: [Int: (mon: RunSpec, wed: RunSpec, sat: RunSpec)] = [
 func defaultHR(_ label: RunLabel) -> (Int, Int, Int) {
     switch label {
     case .easy, .long: (120, 140, 145)
+    case .paceTest: (Zone2Plan.testLow, Zone2Plan.jogCap, Zone2Plan.jogCap)
     case .intervals, .tempo: (145, 175, 185)
     case .timeTrial: (165, 190, 200)
     }
@@ -297,5 +338,6 @@ func seedSnapshot(now: EpochMs = nowMs(), today: Date = Date()) -> Snapshot {
     }
     snap.programWeeks = baseWeeks(startMonday: DateKey.upcomingMonday(today), ids: ids, now: now)
     snap.schema = 2
+    snap.planVersion = PlanUpdate.version
     return snap
 }

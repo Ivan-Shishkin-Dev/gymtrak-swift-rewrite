@@ -52,6 +52,17 @@ struct PlanView: View {
                             }
                         } icon: { Image(systemName: "calendar").foregroundStyle(Page.secondary) }
                     }.listRowBackground(Page.fill)
+                    if db.isZone2Plan {
+                        NavigationLink { RunPlanView().clearsDock() } label: {
+                            Label {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text("Run plan")
+                                    Text("Zone 2 · \(db.zone2WeekLabel(DateKey.key(Date())))")
+                                        .font(.subheadline).foregroundStyle(Page.secondary)
+                                }
+                            } icon: { Image(systemName: "figure.run").foregroundStyle(Page.secondary) }
+                        }.listRowBackground(Page.fill)
+                    }
                     NavigationLink { RacePlanView().clearsDock() } label: {
                         Label {
                             VStack(alignment: .leading, spacing: 4) {

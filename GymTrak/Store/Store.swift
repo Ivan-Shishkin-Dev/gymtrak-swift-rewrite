@@ -49,9 +49,17 @@ final class Store {
         let url = fileURL ?? URL.documentsDirectory.appending(path: Self.isDemo ? "gymtrak-demo.json" : "gymtrak.json")
         self.fileURL = url
         let data = try? Data(contentsOf: url)
-        if let data, let snap = try? JSONDecoder().decode(Snapshot.self, from: data) {
+        if let data, var snap = try? JSONDecoder().decode(Snapshot.self, from: data) {
+            // A one-time plan update only runs once the file as it was is safely copied.
+            let copyName = "\(url.deletingPathExtension().lastPathComponent)-before-plan-update-\(PlanUpdate.version).json"
+            let update = snap.needsPlanUpdate && Self.keepCopy(of: data, as: copyName, beside: url)
+            if update { snap.applyPlanUpdates() }
             db = snap
             backupIfNeeded(data)
+            if update {
+                dirty = true
+                flush()
+            }
         } else {
             db = seedIfEmpty ? seedSnapshot() : Snapshot(programWeeks: [], schema: 2)
             // A file that exists but won't read is never thrown away: the next save would overwrite it.
@@ -62,6 +70,15 @@ final class Store {
                 loadError = "Couldn't read your data. The original was kept as \(copy.lastPathComponent)."
             }
         }
+    }
+
+    /// Write `data` into Backups under `name`, unless that copy is already there. False when it could not be kept.
+    private static func keepCopy(of data: Data, as name: String, beside url: URL) -> Bool {
+        let dir = url.deletingLastPathComponent().appending(path: "Backups")
+        let dest = dir.appending(path: name)
+        if FileManager.default.fileExists(atPath: dest.path()) { return true }
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return (try? data.write(to: dest, options: .atomic)) != nil
     }
 
     /// Apply a change and save it. Optional so callers can chain `?? default`.
